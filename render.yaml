@@ -1,0 +1,23 @@
+# Optional one-click setup on Render ("New > Blueprint"). The manual steps in README.md work too.
+services:
+  - type: web
+    name: astra
+    runtime: python
+    plan: free
+    region: frankfurt          # NOT a US region: Bybit blocks US servers
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py
+    healthCheckPath: /healthz
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: ASTRA_OWNER_ID
+        value: "6218630803"
+      - key: ASTRA_ENV
+        value: simulation
+      - key: BYBIT_DEMO_API_KEY
+        sync: false
+      - key: BYBIT_DEMO_API_SECRET
+        sync: false
