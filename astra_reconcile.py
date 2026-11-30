@@ -44,10 +44,11 @@ def reconcile(conn, client, environment, symbols, prices):
         extra = wallet.get(base, 0.0) - tracked.get(base, 0.0) * 1.02
         value = extra * prices.get(sym, 0.0)
         if value > 5.0:
-            issues.append(Issue("WARNING", "wallet holds about $%.0f of %s that Astra is not tracking" % (value, base)))
+            issues.append(Issue("WARNING", "wallet holds %.6g %s (about $%.0f more than Astra's records of %.6g) - "
+                                           "bought or held outside Astra" % (wallet.get(base, 0.0), base, value, tracked.get(base, 0.0))))
 
     known_orders = set()
-    for r in conn.execute("SELECT entry_order_id, exit_order_id FROM trades WHERE environment=?", (environment,)):
+    for r in conn.execute("SELECT entry_order_id, exit_order_id FROM trades"):
         known_orders.update(x for x in (r["entry_order_id"], r["exit_order_id"]) if x)
     since = int(float(get_state(conn, "reconcile_since", "0") or 0))
     for sym in symbols:

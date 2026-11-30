@@ -1,18 +1,26 @@
 """Layer 8: the Telegram control panel, the trading loop, alerts and safety monitors."""
 import logging
+import re
 import time
 import traceback
 from datetime import datetime, timezone
 
+import astra_charts
 from astra_brokers import FillUncertain
 from astra_config import VERSION
+from astra_data import record_decision, record_model_version, record_portfolio, record_risk_event, resolve_outcomes
 from astra_db import get_state, set_state
 from astra_exchange import ExchangeError
+from astra_export import build_export
+from astra_features import compute_features
+from astra_health import STARTED
+from astra_insights import insights_report, regime_report, rejection_report, resolved_count
 from astra_reconcile import reconcile
 from astra_risk import can_open, open_risk, position_size
 from astra_safety import is_owner
 from astra_stats import format_stats, strategy_stats
 from astra_strategies import STRATEGIES, Signal
+from astra_ui import bar, menu_buttons, nav_buttons
 
 log = logging.getLogger("astra")
 
@@ -21,29 +29,23 @@ SNAPSHOT_EVERY = 3600
 VERIFY_EVERY = 1800
 RECONCILE_EVERY = 300
 CONNECTION_ALERT_TICKS = 3
+OUTCOMES_EVERY = 600
 
 HELP = (
-    "ASTRA commands\n"
-    "/status - equity, realised/unrealised P&L, risk\n"
-    "/auto on | /auto off - automatic trading\n"
-    "/mode - show manual or auto\n"
-    "/watchlist - coins being watched\n"
-    "/watch add SOL | /watch remove SOL\n"
-    "/signals - latest decisions with reasons\n"
-    "/positions - open trades\n"
-    "/close SOL - close a trade now\n"
-    "/report - overall performance\n"
-    "/strategies - per-strategy performance\n"
-    "/strategy off breakout - turn a strategy on or off\n"
-    "/risk - risk limits and how much is used\n"
-    "/verify - check the Bybit demo account\n"
-    "/reconcile - compare database with Bybit\n"
-    "/confirmaccount - accept a changed Bybit account\n"
-    "/backup - save the database to this chat now\n"
-    "/testtrade - tiny buy+sell to test Bybit demo orders\n"
-    "/fund 10000 - add demo USDT (Bybit demo mode only)\n"
-    "/stop - emergency stop (no new orders)\n"
-    "/resume - allow new orders again"
+    "ASTRA - send /menu for the button dashboard\n"
+    "/status /positions /signals /risk /drawdown\n"
+    "/performance (or /report) - overall results\n"
+    "/strategies - per-strategy results\n"
+    "/regime (or /intelligence) - what the market is doing now\n"
+    "/rejected - what rejected signals would have done\n"
+    "/insights - patterns found in the recorded decisions\n"
+    "/chart equity | drawdown | strategies\n"
+    "/export - download every recorded decision as a zip\n"
+    "/health /models /verify /reconcile /confirmaccount\n"
+    "/auto on|off  /mode  /watchlist  /watch add SOL\n"
+    "/strategy off breakout  /close SOL\n"
+    "/backup  /testtrade  /fund 10000\n"
+    "/stop (or /kill) - emergency stop   /resume"
 )
 
 
@@ -72,6 +74,9 @@ class Bot:
         self.last_issue_sig = ()
         self.fail_ticks = 0
         self.conn_alerted = False
+        self.last_outcomes = 0.0
+        self._btc = None
+        record_model_version(conn, settings)
         if get_state(conn, "mode") is None:
             set_state(conn, "mode", settings.trading.mode)
         if get_state(conn, "watchlist") is None:
@@ -92,11 +97,39 @@ class Bot:
     def say(self, text, buttons=None):
         params = {"chat_id": self.s.owner_id, "text": text}
         if buttons:
-            params["reply_markup"] = {"inline_keyboard": [buttons]}
+            rows = buttons if isinstance(buttons[0], list) else [buttons]       # one row, or several rows
+            params["reply_markup"] = {"inline_keyboard": rows}
         try:
             self.api.call("sendMessage", **params)
         except ExchangeError as exc:
             log.warning("could not send message: %s", exc)
+
+    def risk_event(self, kind, detail, symbol=None):
+        try:
+            record_risk_event(self.conn, self.env, kind, detail, symbol)
+        except Exception:
+            log.error("could not record risk event:\n%s", traceback.format_exc())
+
+    def edit(self, message_id, text, buttons):
+        if message_id is None:
+            return self.say(text, buttons)
+        try:
+            self.api.call("editMessageText", chat_id=self.s.owner_id, message_id=message_id, text=text,
+                          reply_markup={"inline_keyboard": buttons})
+        except ExchangeError as exc:
+            if "not modified" not in str(exc):
+                self.say(text, buttons)
+
+    def btc_closes(self, key):
+        if self._btc and self._btc[0] == key:
+            return self._btc[1]
+        try:
+            candles = self.market.get_candles("BTC/USDT", "1h", 250)[:-1]
+        except ExchangeError:
+            return None
+        closes = [c["close"] for c in candles]
+        self._btc = (key, closes)
+        return closes
 
     def notify_once(self, key, text):
         if get_state(self.conn, "notified_" + key) == "1":
@@ -124,19 +157,20 @@ class Bot:
         return self.broker.equity(self.live_prices([t["symbol"] for t in trades]))
 
     def alert_and_halt(self, text):
+        self.risk_event("emergency_stop", text)
         set_state(self.conn, "halted", "1")
         self.say("ALERT: " + text + "\nEMERGENCY STOP: new orders are stopped. Check the Bybit app, then send /resume.")
 
     def backup_now(self, reason):
         self.backup.backup(self.conn, reason)
 
-    def record_signal(self, sig, status, reason=""):
+    def record_signal(self, sig, status, reason="", decision_id=None):
         cur = self.conn.execute(
             "INSERT INTO signals(symbol, timeframe, strategy_version, strategy, score, entry, stop_loss, "
-            "take_profit, risk_reward, market_regime, reasoning, status, reject_reason) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "take_profit, risk_reward, market_regime, reasoning, status, reject_reason, decision_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (sig.symbol, sig.timeframe, self.s.strategy.version, sig.strategy, sig.score, sig.entry,
-             sig.stop_loss, sig.take_profit, sig.risk_reward, sig.regime, sig.reasoning, status, reason))
+             sig.stop_loss, sig.take_profit, sig.risk_reward, sig.regime, sig.reasoning, status, reason, decision_id))
         self.conn.commit()
         return cur.lastrowid
 
@@ -153,9 +187,28 @@ class Bot:
         eq = self.equity() if eq is None else eq
         limit = eq * self.s.risk.daily_loss_limit_pct / 100.0
         if self.realised_today() <= -limit:
+            self.risk_event("daily_loss_limit", "realised %.2f" % self.realised_today())
             self.notify_once("dailyloss_" + _today(),
                              "DAILY LOSS LIMIT REACHED (-%.1f%% of equity, -$%.2f). No new trades until tomorrow (UTC)."
                              % (self.s.risk.daily_loss_limit_pct, limit))
+
+    def drawdown_info(self, eq):
+        peak = max(float(get_state(self.conn, "peak_equity_" + self.env, "0") or 0), eq)
+        return peak, ((peak - eq) / peak * 100.0 if peak > 0 else 0.0)
+
+    def check_drawdown(self, eq=None):
+        eq = self.equity() if eq is None else eq
+        peak, dd = self.drawdown_info(eq)
+        set_state(self.conn, "peak_equity_" + self.env, repr(peak))
+        if dd >= self.s.risk.max_drawdown_pct and get_state(self.conn, "notified_maxdd") != "1":
+            set_state(self.conn, "notified_maxdd", "1")
+            self.risk_event("max_drawdown", "%.2f%% below peak" % dd)
+            self.alert_and_halt("MAX DRAWDOWN: equity is %.1f%% below its peak (limit %.1f%%)." % (dd, self.s.risk.max_drawdown_pct))
+        return dd
+
+    def regime_line(self):
+        d = self.conn.execute("SELECT * FROM decision_points WHERE symbol='BTC/USDT' ORDER BY candle_time DESC LIMIT 1").fetchone()
+        return ("🧭 BTC: %s · %s volatility" % (d["regime"], d["volatility"])) if d else None
 
     def summary(self):
         trades = self.broker.open_trades()
@@ -199,7 +252,7 @@ class Bot:
                 self.api.call("answerCallbackQuery", callback_query_id=cq["id"])
             except ExchangeError:
                 pass
-            self.on_button(cq.get("data", ""))
+            self.on_button(cq.get("data", ""), cq.get("message", {}).get("message_id"))
         elif "message" in u:
             m = u["message"]
             if not is_owner(self.s, m.get("from", {}).get("id")):
@@ -211,8 +264,13 @@ class Bot:
     def on_command(self, text):
         parts = text.split()
         cmd, args = parts[0].split("@")[0].lower(), parts[1:]
+        if cmd in ("/menu", "/start"):
+            return self.send_menu()
         table = {
-            "/start": lambda a: HELP, "/help": lambda a: HELP,
+            "/help": lambda a: HELP, "/kill": lambda a: self.cmd_stop(a), "/performance": lambda a: self.cmd_report(a),
+            "/intelligence": lambda a: self.cmd_regime(a), "/regime": self.cmd_regime, "/insights": self.cmd_insights,
+            "/rejected": self.cmd_rejected, "/health": self.cmd_health, "/drawdown": self.cmd_drawdown,
+            "/chart": self.cmd_chart, "/export": self.cmd_export, "/models": self.cmd_models,
             "/status": self.cmd_status, "/auto": self.cmd_auto, "/mode": self.cmd_mode,
             "/watchlist": self.cmd_watchlist, "/watch": self.cmd_watch,
             "/signals": self.cmd_signals, "/positions": self.cmd_positions,
@@ -224,42 +282,175 @@ class Bot:
             "/stop": self.cmd_stop, "/resume": self.cmd_resume,
         }
         fn = table.get(cmd)
-        self.say(fn(args) if fn else "Unknown command. Send /help")
+        reply = fn(args) if fn else "Unknown command. Send /help"
+        if reply:
+            self.say(reply)
 
     # ---------- commands ----------
     def cmd_status(self, a):
         s = self.summary()
         backup = "off" if not self.backup.enabled else (
             "ok %s UTC" % time.strftime("%H:%M", time.gmtime(self.backup.last_ok)) if self.backup.last_ok
-            else "not yet (%s)" % (self.backup.last_error or "waiting"))
-        acct = ("\nAccount: %s" % ("%s (%s)" % (self.guard.state, self.guard.detail))) if self.guard else ""
-        lines = ["ASTRA v%s - %s" % (VERSION, self.broker.label),
-                 "Equity: $%.2f" % s["equity"],
-                 "Started with: $%.2f%s" % (s["baseline"], (" (+$%.2f added later)" % s["deposits"]) if s["deposits"] else ""),
-                 "Change: %s" % _money(s["change"]),
-                 "  Realised (closed, after fees): %s" % _money(s["realised"]),
-                 "  Unrealised (open trades): %s" % _money(s["unrealised"])]
+            else "not yet")
+        acct = (" · 🔐 %s" % self.guard.state) if self.guard else ""
+        risk_pct = s["risk"] / s["equity"] * 100 if s["equity"] > 0 else 0.0
+        pct = s["change"] / s["baseline"] * 100 if s["baseline"] > 0 else 0.0
+        lines = ["%s ASTRA v%s · %s" % ("🔴" if self.halted() else "🟢", VERSION, self.broker.label),
+                 "━━━━━━━━━━━━━━━━━━",
+                 "💰 Equity  $%.2f" % s["equity"],
+                 "📈 Change  %s (%+.2f%%)" % (_money(s["change"]), pct),
+                 "   ├ Realised (closed, after fees)  %s" % _money(s["realised"]),
+                 "   ├ Unrealised (open trades)  %s" % _money(s["unrealised"])]
         if abs(s["other"]) >= 0.5:
-            lines.append("  Valuation of held balances: %s" % _money(s["other"]))
-        lines += ["  Fees paid: $%.2f" % s["fees"],
-                  "Open trades: %d/%d | Open risk $%.2f (%.2f%% of %.1f%% max)" % (
-                      s["open"], self.s.risk.maximum_open_trades, s["risk"],
-                      s["risk"] / s["equity"] * 100 if s["equity"] > 0 else 0.0, self.s.risk.max_open_risk_pct),
-                  "Mode: %s | Backup: %s%s" % (self.mode().upper(), backup, acct)]
+            lines.append("   ├ Valuation of held balances  %s" % _money(s["other"]))
+        lines += ["   └ Fees paid  $%.2f" % s["fees"],
+                  "🏁 Started with $%.2f%s" % (s["baseline"], (" (+$%.2f added later)" % s["deposits"]) if s["deposits"] else ""),
+                  "🛡 Open risk  %s %.2f%% of %.1f%% max" % (bar(risk_pct / self.s.risk.max_open_risk_pct * 100), risk_pct,
+                                                              self.s.risk.max_open_risk_pct),
+                  "📊 Positions  %d of %d" % (s["open"], self.s.risk.maximum_open_trades)]
+        regime = self.regime_line()
+        if regime:
+            lines.append(regime)
+        lines.append("⚙ Mode %s%s · 💾 Backup %s" % (self.mode().upper(), acct, backup))
         if self.halted():
-            lines.append("EMERGENCY STOP ACTIVE - send /resume")
+            lines.append("⛔ EMERGENCY STOP ACTIVE - send /resume")
         return "\n".join(lines)
 
     def cmd_risk(self, a):
         r, eq = self.s.risk, self.equity()
         today, limit = self.realised_today(), eq * r.daily_loss_limit_pct / 100.0
+        week = self.conn.execute("SELECT COALESCE(SUM(pnl),0) FROM trades WHERE status='closed' AND environment=? "
+                                 "AND closed_at >= datetime('now','-7 days')", (self.env,)).fetchone()[0]
         used = open_risk(self.conn, self.env)
-        return ("Risk controls\nPer trade: %.2f%% of equity | Minimum reward:risk 1:%.1f | Leverage %dx (spot, no borrowing)\n"
-                "Open trades: %d of %d\nCombined open risk: $%.2f of $%.2f allowed (%.1f%%)\n"
-                "Today's realised P&L: %s (stops new trades at -$%.2f)\nEmergency stop: %s") % (
+        allowed = eq * r.max_open_risk_pct / 100.0
+        n_open = len(self.broker.open_trades())
+        _, dd = self.drawdown_info(eq)
+        losses = 0
+        for row in self.conn.execute("SELECT pnl FROM trades WHERE status='closed' AND environment=? "
+                                     "ORDER BY closed_at DESC, id DESC LIMIT 20", (self.env,)):
+            if row["pnl"] > 0:
+                break
+            losses += 1
+        return ("🛡 Risk controls\n━━━━━━━━━━━━━━━━━━\n"
+                "Per trade %.2f%% of equity · minimum reward:risk 1:%.1f · leverage %dx (spot, no borrowing)\n"
+                "Positions  %s %d of %d\nCombined open risk  %s $%.2f of $%.2f allowed\n"
+                "Today  %s (new trades stop at -$%.2f)\nWeek   %s (limit -%.1f%%)\n"
+                "Loss streak  %d of %d (then a %.0fh pause)\nDrawdown  %s %.1f%% of %.0f%% kill-switch\n"
+                "Emergency stop: %s") % (
             r.risk_per_trade_pct, self.s.strategy.min_risk_reward, r.leverage,
-            len(self.broker.open_trades()), r.maximum_open_trades, used, eq * r.max_open_risk_pct / 100.0,
-            r.max_open_risk_pct, _money(today), limit, "ON" if self.halted() else "off")
+            bar(n_open / r.maximum_open_trades * 100), n_open, r.maximum_open_trades,
+            bar(used / allowed * 100 if allowed > 0 else 0), used, allowed, _money(today), limit,
+            _money(week), r.weekly_loss_limit_pct, losses, r.max_consecutive_losses, r.loss_pause_hours,
+            bar(dd / r.max_drawdown_pct * 100), dd, r.max_drawdown_pct, "ON" if self.halted() else "off")
+
+    def cmd_drawdown(self, a):
+        eq = self.equity()
+        peak, dd = self.drawdown_info(eq)
+        worst = self.conn.execute("SELECT COALESCE(MAX(drawdown_pct),0) FROM portfolio_snapshots WHERE environment=?",
+                                  (self.env,)).fetchone()[0]
+        return ("📉 Drawdown\nNow %.2f%% below peak (peak $%.2f, equity $%.2f)\nWorst recorded %.2f%%\n"
+                "Kill-switch at %.0f%%  %s") % (dd, peak, eq, max(worst, dd), self.s.risk.max_drawdown_pct,
+                                                 bar(dd / self.s.risk.max_drawdown_pct * 100))
+
+    def cmd_regime(self, a):
+        return "🧭 Market regime (from closed candles)\n" + regime_report(self.conn, self.watchlist())
+
+    def cmd_insights(self, a):
+        return insights_report(self.conn)
+
+    def cmd_rejected(self, a):
+        return rejection_report(self.conn)
+
+    def cmd_models(self, a):
+        rows = self.conn.execute("SELECT version, created_at FROM model_versions ORDER BY created_at").fetchall()
+        out = ["Strategy versions recorded (every decision is tagged with its version):"]
+        for r in rows:
+            n = self.conn.execute("SELECT COUNT(*) FROM signals WHERE strategy_version=?", (r["version"],)).fetchone()[0]
+            out.append("- v%s since %s UTC: %d signals" % (r["version"], r["created_at"][:16], n))
+        return "\n".join(out)
+
+    def cmd_health(self, a):
+        def age(ts):
+            return "never" if not ts else "%dm ago" % ((time.time() - ts) / 60)
+        db = lambda q: self.conn.execute(q).fetchone()[0]
+        lines = ["🩺 ASTRA health", "Version %s · up %dh %dm" % (VERSION, (time.time() - STARTED) // 3600, (time.time() - STARTED) % 3600 // 60),
+                 "Market data source: %s · last scan %s" % (getattr(self.market, "source", "?"), age(self.last_scan)),
+                 "Market connection: %s" % ("LOST" if self.conn_alerted else "ok")]
+        if self.guard:
+            lines += ["Bybit account: %s (checked %s)" % (self.guard.state, age(self.last_verify)),
+                      "Reconciliation: %s (ran %s)" % ("issues" if self.last_issue_sig else "clean", age(self.last_reconcile))]
+        lines += ["Backup: %s" % (age(self.backup.last_ok) if self.backup.enabled else "off"),
+                  "Recorded: %d decisions (%d judged, %d waiting), %d signals, %d orders, %d risk events" % (
+                      db("SELECT COUNT(*) FROM decision_points"), resolved_count(self.conn),
+                      db("SELECT COUNT(*) FROM signal_outcomes WHERE status='pending'"), db("SELECT COUNT(*) FROM signals"),
+                      db("SELECT COUNT(*) FROM execution_orders"), db("SELECT COUNT(*) FROM risk_events")),
+                  "Charts: %s" % ("available" if astra_charts.available() else "not installed")]
+        return "\n".join(lines)
+
+    def cmd_chart(self, a):
+        kind = (a[0].lower() if a else "equity")
+        builders = {"equity": lambda: astra_charts.equity_chart(self.conn, self.env),
+                    "drawdown": lambda: astra_charts.drawdown_chart(self.conn, self.env),
+                    "strategies": lambda: astra_charts.strategy_chart(self.conn, self.env, list(STRATEGIES))}
+        if kind not in builders:
+            return "Use /chart equity, /chart drawdown or /chart strategies"
+        if not astra_charts.available():
+            return "Charts need the Pillow package, which is not installed."
+        png = builders[kind]()
+        if png is None:
+            return "Not enough data for that chart yet. It needs at least two hourly snapshots."
+        try:
+            self.api.send_photo(self.s.owner_id, "astra-%s.png" % kind, png, "ASTRA %s (%s)" % (kind, self.broker.label))
+        except ExchangeError as exc:
+            return "Could not send the chart: %s" % exc
+        return None
+
+    def cmd_export(self, a):
+        try:
+            name, data = build_export(self.conn)
+            self.api.send_document(self.s.owner_id, name, data, "ASTRA data export - every decision, outcome, order and risk event")
+        except ExchangeError as exc:
+            return "Could not send the export: %s" % exc
+        return "Export sent (%d KB). Read README.txt inside it: hypothetical outcomes and real trades are kept apart." % (len(data) // 1024 + 1)
+
+    def menu_text(self):
+        s = self.summary()
+        risk_pct = s["risk"] / s["equity"] * 100 if s["equity"] > 0 else 0.0
+        lines = ["%s ASTRA v%s · %s" % ("🔴" if self.halted() else "🟢", VERSION, self.broker.label), "━━━━━━━━━━━━━━━━━━",
+                 "💰 $%.2f · change %s · %d of %d positions" % (s["equity"], _money(s["change"]), s["open"], self.s.risk.maximum_open_trades),
+                 "🛡 Open risk %s %.2f%%" % (bar(risk_pct / self.s.risk.max_open_risk_pct * 100), risk_pct)]
+        regime = self.regime_line()
+        if regime:
+            lines.append(regime)
+        lines.append("⚙ Mode %s%s" % (self.mode().upper(), " · ⛔ STOPPED" if self.halted() else ""))
+        return "\n".join(lines)
+
+    def send_menu(self, message_id=None):
+        self.edit(message_id, self.menu_text(), menu_buttons(self.mode() == "auto", self.halted()))
+
+    def on_menu(self, view, message_id):
+        views = {"status": self.cmd_status, "positions": self.cmd_positions, "signals": self.cmd_signals, "risk": self.cmd_risk,
+                 "strategies": self.cmd_strategies, "regime": self.cmd_regime, "insights": self.cmd_insights,
+                 "rejected": self.cmd_rejected, "health": self.cmd_health, "verify": self.cmd_verify,
+                 "reconcile": self.cmd_reconcile, "drawdown": self.cmd_drawdown, "backup": self.cmd_backup}
+        if view == "menu":
+            return self.send_menu(message_id)
+        if view in views:
+            return self.edit(message_id, views[view]([]), nav_buttons(view))
+        if view == "auto":
+            self.cmd_auto(["off" if self.mode() == "auto" else "on"])
+            return self.send_menu(message_id)
+        if view == "stop":
+            self.say(self.cmd_stop([]))
+            return self.send_menu(message_id)
+        if view == "resume":
+            self.say(self.cmd_resume([]))
+            return self.send_menu(message_id)
+        if view.startswith("chart_"):
+            msg = self.cmd_chart([view[6:]])
+            return self.say(msg) if msg else None
+        if view == "export":
+            return self.say(self.cmd_export([]))
 
     def cmd_auto(self, a):
         if not a or a[0].lower() not in ("on", "off"):
@@ -334,13 +525,22 @@ class Bot:
         return "TRADE CLOSED %s manually. Result: %s" % (sym, _money(pnl))
 
     def cmd_stop(self, a):
+        self.risk_event("manual_stop", "emergency stop activated by owner")
         set_state(self.conn, "halted", "1")
         return ("EMERGENCY STOP ACTIVATED: no new orders. Open trades keep their stop-loss and target "
                 "(watched by Astra). /resume to restart.")
 
     def cmd_resume(self, a):
         set_state(self.conn, "halted", "0")
-        return "New orders allowed again."
+        note = ""
+        if get_state(self.conn, "notified_maxdd") == "1":          # you accept the drawdown: measure from here
+            try:
+                set_state(self.conn, "peak_equity_" + self.env, repr(self.equity()))
+                note = " The drawdown reference was reset to the current equity."
+            except ExchangeError:
+                pass
+            set_state(self.conn, "notified_maxdd", "0")
+        return "New orders allowed again." + note
 
     def cmd_backup(self, a):
         if not self.backup.enabled:
@@ -447,10 +647,12 @@ class Bot:
             if self.clear_notice("bybit_unreachable") or self.clear_notice("account_problem"):
                 self.say("Bybit demo account verified again (%s)." % self.guard.detail)
         elif self.guard.state == "unreachable":
+            self.risk_event("bybit_unreachable", self.guard.detail)
             self.notify_once("bybit_unreachable", "API CONNECTION LOST: %s. No new orders until the account can be verified."
                              % self.guard.detail)
         elif force_message and get_state(self.conn, "notified_account_problem") != "1":
             set_state(self.conn, "notified_account_problem", "1")
+            self.risk_event("account_check_failed", self.guard.detail)
             self.alert_and_halt("account verification failed: %s" % self.guard.detail)
         return ok
 
@@ -463,9 +665,10 @@ class Bot:
             return "Could not reconcile: %s" % exc
         crit = [i.text for i in issues if i.level == "CRITICAL"]
         warn = [i.text for i in issues if i.level == "WARNING"]
-        sig = tuple(sorted(crit + warn))
+        sig = tuple(sorted(re.sub(r"[\d.]+", "#", t) for t in crit + warn))      # ignore changing amounts
         if auto and sig != self.last_issue_sig:
             if crit:
+                self.risk_event("reconcile_mismatch", "; ".join(crit))
                 self.alert_and_halt("reconciliation mismatch between Astra and Bybit:\n- " + "\n- ".join(crit + warn))
             elif warn:
                 self.say("Reconciliation notice:\n- " + "\n- ".join(warn))
@@ -481,6 +684,7 @@ class Bot:
         self.fail_ticks = self.fail_ticks + 1 if failed else 0
         if self.fail_ticks >= CONNECTION_ALERT_TICKS and not self.conn_alerted:
             self.conn_alerted = True
+            self.risk_event("connection_lost", "no market data for %d ticks" % self.fail_ticks)
             self.say("API CONNECTION LOST: no market data for about %d minutes. Astra cannot open new trades until it "
                      "returns." % self.fail_ticks)
         elif not failed and self.conn_alerted:
@@ -488,7 +692,9 @@ class Bot:
             self.say("Connection restored - market data is flowing again.")
 
     # ---------- buttons ----------
-    def on_button(self, data):
+    def on_button(self, data, message_id=None):
+        if data.startswith("m:"):
+            return self.on_menu(data[2:], message_id)
         action, _, sid = data.partition(":")
         row = self.conn.execute("SELECT * FROM signals WHERE id=?", (sid,)).fetchone() if sid.isdigit() else None
         if row is None or row["status"] != "pending":
@@ -515,6 +721,7 @@ class Bot:
         ok, why = can_open(self.conn, self.s, eq, sig.symbol, self.env, new_risk=qty * (sig.entry - sig.stop_loss))
         if not ok:
             self.set_signal_status(sid, "rejected", why)
+            self.risk_event("trade_blocked", why, sig.symbol)
             if "daily loss" in why:
                 self.check_daily_limit(eq)
             return self.say("Skipped %s: %s." % (sig.symbol, why))
@@ -556,6 +763,17 @@ class Bot:
             except Exception:
                 log.error("scan failed:\n%s", traceback.format_exc())
         self.track_connection(failed)
+        if not failed:
+            try:
+                self.check_drawdown()
+            except ExchangeError:
+                pass
+        if time.time() - self.last_outcomes >= OUTCOMES_EVERY:
+            self.last_outcomes = time.time()
+            try:
+                resolve_outcomes(self.conn, self.market)
+            except Exception:
+                log.error("outcome labelling failed:\n%s", traceback.format_exc())
         if self.guard is not None:
             if time.time() - self.last_verify >= VERIFY_EVERY:
                 self.run_verify()
@@ -595,6 +813,14 @@ class Bot:
         if not c1:
             return
         set_state(self.conn, key, str(c1[-1]["time"]))
+        did = None
+        try:
+            feats = compute_features(c1, c4, self.btc_closes(closed_time) if sym != "BTC/USDT" else None,
+                                     is_btc=(sym == "BTC/USDT"))
+            if feats:
+                did = record_decision(self.conn, sym, c1[-1]["time"], feats, self.s.strategy.version)
+        except Exception:
+            log.error("could not record decision for %s:\n%s", sym, traceback.format_exc())
         results = []
         for sname, fn in STRATEGIES.items():
             if get_state(self.conn, "strat_" + sname, "1") != "1":
@@ -606,12 +832,12 @@ class Bot:
         accepted = [r for r in results if r.accepted]
         if not accepted:
             for r in results:
-                self.record_signal(r, "rejected", r.reject_reason)
+                self.record_signal(r, "rejected", r.reject_reason, did)
             return
         sig = max(accepted, key=lambda r: r.score)
         for r in results:
             if r is not sig:
-                self.record_signal(r, "rejected", r.reject_reason or "a stronger signal was chosen")
+                self.record_signal(r, "rejected", r.reject_reason or "a stronger signal was chosen", did)
         shift = self.market.get_price(sym) - sig.entry
         sig.entry += shift
         sig.stop_loss += shift
@@ -619,11 +845,12 @@ class Bot:
         eq = self.equity()
         ok, why = can_open(self.conn, self.s, eq, sym, self.env)
         if not ok:
-            self.record_signal(sig, "rejected", why)
+            self.record_signal(sig, "rejected", why, did)
+            self.risk_event("trade_blocked", why, sym)
             if "daily loss" in why:
                 self.check_daily_limit(eq)
             return
-        sid = self.record_signal(sig, "pending")
+        sid = self.record_signal(sig, "pending", "", did)
         if self.mode() == "auto":
             self.execute(sid, sig)
         else:
@@ -637,7 +864,12 @@ class Bot:
         if time.time() - last < SNAPSHOT_EVERY:
             return
         trades = self.broker.open_trades()
-        self.conn.execute("INSERT INTO equity_snapshots(equity, open_trades) VALUES(?,?)",
-                          (self.equity(), len(trades)))
+        prices = self.live_prices([t["symbol"] for t in trades])
+        eq = self.broker.equity(prices)
+        exposure = sum(t["qty"] * prices.get(t["symbol"], t["entry_price"]) for t in trades)
+        _, dd = self.drawdown_info(eq)
+        self.conn.execute("INSERT INTO equity_snapshots(equity, open_trades) VALUES(?,?)", (eq, len(trades)))
         self.conn.commit()
+        record_portfolio(self.conn, self.env, eq, len(trades), open_risk(self.conn, self.env), exposure,
+                         self.realised_today(), dd)
         set_state(self.conn, "last_snapshot", str(time.time()))

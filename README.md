@@ -1,11 +1,11 @@
-# ASTRA v1.1.0 - Reliability & Risk-Control Edition (demo only)
+# ASTRA v1.2.0 - Decision Intelligence Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
 allows live trading or withdrawals.
 
 ## Files (upload ALL of them to the root of your GitHub repo, no folders)
-main.py, astra_*.py (16 files), config.yaml, requirements.txt, render.yaml, Procfile, README.md,
+main.py, astra_*.py (24 files), config.yaml, requirements.txt, render.yaml, Procfile, README.md,
 test_astra.py. (.gitignore and .env.example are hidden files: optional, skip them if your file picker cannot see them.)
 
 ## Deploy free on Render (from a phone)
@@ -36,9 +36,27 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 
 ## Commands
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
-/strategies /strategy off breakout /risk /verify /reconcile /confirmaccount /backup /fund 10000 /testtrade /stop /resume
+/menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.1.0 adds
+## What v1.2.0 adds
+- **Button dashboard**: `/menu` opens an inline-button panel (status, positions, signals, risk, strategies, regime,
+  charts, auto on/off, stop/resume, health, verify, reconcile, backup, export). Buttons edit the same message.
+- **Charts** (Pillow): equity curve, drawdown and per-strategy profit as images in Telegram (`/chart equity`).
+- **Every decision recorded**: one row per coin per closed hour with the market regime (ADX trend strength,
+  volatility percentile, 4h trend, RSI, MACD, VWAP and EMA distance, volume ratio, BTC correlation) plus
+  every strategy verdict linked to it, every order (requested vs filled, fees, slippage, latency), every risk
+  intervention, hourly portfolio snapshots and the strategy version in force.
+- **Hypothetical outcomes** (triple-barrier labelling): each decision is judged 48 hours later - did a 1.5xATR stop
+  or a 2R target come first? Kept in separate tables, never mixed with real trade results. `/rejected` shows what
+  rejected signals would have done; `/insights` looks for conditions that stand apart from break-even.
+  Hourly decisions overlap, so certainty is judged on independent 48-hour windows, not raw rows.
+- **`/export`** sends a zip of all the data (CSV) so it can be analysed offline.
+- **More risk control**: weekly loss limit (5%), pause after 3 losses in a row (6h), max-drawdown kill-switch (10%).
+- **Better statistics**: win-rate confidence range, expectancy in R, SQN.
+- **Fixes**: `/testtrade` orders no longer raise a false reconciliation alert; reconciliation alerts no longer repeat
+  when only an amount changes.
+
+## What v1.1.0 added
 - **Account verification** (`/verify`): before any order, Astra proves the key works on Bybit's demo server, can
   trade Spot, is not read-only, has no withdrawal permission, and belongs to the same account as before (the
   account ID is remembered; a change stops trading until you send `/confirmaccount`). Orders need a successful
@@ -73,4 +91,4 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
   strategy has an edge, and which ones to switch off.
 
 ## Tests
-`python -m unittest -v test_astra` - 64 offline tests (strategies, risk, brokers, backup, bot commands).
+`python -m unittest -v test_astra` - 93 offline tests (strategies, risk, brokers, backup, bot commands).

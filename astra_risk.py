@@ -35,4 +35,15 @@ def can_open(conn, settings, equity, symbol, environment, new_risk=0.0):
         "AND date(closed_at)=date('now')", (environment,)).fetchone()
     if row["p"] <= -equity * settings.risk.daily_loss_limit_pct / 100.0:
         return False, "daily loss limit reached"
+    week = conn.execute(
+        "SELECT COALESCE(SUM(pnl),0) AS p FROM trades WHERE status='closed' AND environment=? "
+        "AND closed_at >= datetime('now','-7 days')", (environment,)).fetchone()
+    if week["p"] <= -equity * settings.risk.weekly_loss_limit_pct / 100.0:
+        return False, "weekly loss limit reached"
+    n = settings.risk.max_consecutive_losses
+    last = conn.execute(
+        "SELECT pnl, (julianday('now') - julianday(closed_at)) * 24 AS hours_ago FROM trades "
+        "WHERE status='closed' AND environment=? ORDER BY closed_at DESC, id DESC LIMIT ?", (environment, n)).fetchall()
+    if len(last) == n and all(r["pnl"] <= 0 for r in last) and last[0]["hours_ago"] < settings.risk.loss_pause_hours:
+        return False, "consecutive-loss pause (%d losses in a row)" % n
     return True, ""

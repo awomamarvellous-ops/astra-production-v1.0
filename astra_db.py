@@ -54,6 +54,52 @@ CREATE TABLE IF NOT EXISTS runtime_state (
 );
 """
 
+SCHEMA += """
+CREATE TABLE IF NOT EXISTS decision_points (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    symbol TEXT NOT NULL,
+    candle_time INTEGER NOT NULL,
+    price REAL NOT NULL,
+    atr REAL,
+    strategy_version TEXT,
+    regime TEXT, volatility TEXT, trend_4h TEXT,
+    adx_1h REAL, adx_4h REAL, rsi_1h REAL, macd_hist REAL,
+    atr_pct REAL, atr_percentile REAL, ema20_dist REAL, ema50_dist REAL, vwap_dist REAL,
+    volume_ratio REAL, btc_corr REAL, hour_utc INTEGER,
+    UNIQUE(symbol, candle_time)
+);
+CREATE TABLE IF NOT EXISTS signal_outcomes (
+    decision_id INTEGER PRIMARY KEY,
+    status TEXT NOT NULL DEFAULT 'pending',
+    entry REAL, stop REAL, target REAL, risk_pct REAL, rr REAL, horizon_bars INTEGER,
+    outcome TEXT, bars_to_hit INTEGER, mfe_r REAL, mae_r REAL, final_r REAL, resolved_at TEXT
+);
+CREATE TABLE IF NOT EXISTS execution_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    environment TEXT, trade_id INTEGER, symbol TEXT, side TEXT, strategy TEXT,
+    requested_qty REAL, requested_price REAL, filled_qty REAL, avg_price REAL, fee REAL,
+    slippage_pct REAL, latency_ms INTEGER, status TEXT, order_id TEXT, note TEXT
+);
+CREATE TABLE IF NOT EXISTS risk_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    environment TEXT, kind TEXT, symbol TEXT, detail TEXT
+);
+CREATE TABLE IF NOT EXISTS portfolio_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL DEFAULT (datetime('now')),
+    environment TEXT, equity REAL, open_trades INTEGER, open_risk REAL, exposure REAL,
+    realised_today REAL, drawdown_pct REAL
+);
+CREATE TABLE IF NOT EXISTS model_versions (
+    version TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    params TEXT
+);
+"""
+
 
 def connect(db_path):
     folder = os.path.dirname(db_path)
@@ -64,7 +110,7 @@ def connect(db_path):
     if db_path != ":memory:":
         conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
-    wanted = {"signals": [("strategy", "TEXT DEFAULT 'trend_momentum'")],
+    wanted = {"signals": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("decision_id", "INTEGER")],
               "trades": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("entry_order_id", "TEXT"),
                          ("exit_order_id", "TEXT")]}
     for table, columns in wanted.items():   # migrate databases created by earlier versions

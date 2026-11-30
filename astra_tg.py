@@ -29,22 +29,28 @@ class TelegramAPI:
             raise ExchangeError("Telegram error: %s" % data.get("description"))
         return data["result"]
 
-    def send_document(self, chat_id, filename, content, caption=""):
+    def _send_file(self, method, field, chat_id, filename, content, caption, mime):
         boundary = "----astra" + uuid.uuid4().hex
         parts = []
         for name, value in (("chat_id", str(chat_id)), ("caption", caption)):
             parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n"
                           % (boundary, name, value)).encode())
-        parts.append(("--%s\r\nContent-Disposition: form-data; name=\"document\"; filename=\"%s\"\r\n"
-                      "Content-Type: application/octet-stream\r\n\r\n" % (boundary, filename)).encode())
+        parts.append(("--%s\r\nContent-Disposition: form-data; name=\"%s\"; filename=\"%s\"\r\n"
+                      "Content-Type: %s\r\n\r\n" % (boundary, field, filename, mime)).encode())
         parts.append(content)
         parts.append(("\r\n--%s--\r\n" % boundary).encode())
-        req = urllib.request.Request(self.base + "sendDocument", data=b"".join(parts),
+        req = urllib.request.Request(self.base + method, data=b"".join(parts),
                                      headers={"Content-Type": "multipart/form-data; boundary=%s" % boundary})
         data = json.loads(self._open(req, 60).decode())
         if not data.get("ok"):
             raise ExchangeError("Telegram error: %s" % data.get("description"))
         return data["result"]
+
+    def send_document(self, chat_id, filename, content, caption=""):
+        return self._send_file("sendDocument", "document", chat_id, filename, content, caption, "application/octet-stream")
+
+    def send_photo(self, chat_id, filename, content, caption=""):
+        return self._send_file("sendPhoto", "photo", chat_id, filename, content, caption, "image/png")
 
     def download_file(self, file_id):
         info = self.call("getFile", file_id=file_id)

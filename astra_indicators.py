@@ -70,3 +70,37 @@ def vwap(candles, window=24):
     pv = sum((c["high"] + c["low"] + c["close"]) / 3.0 * c["volume"] for c in recent)
     vol = sum(c["volume"] for c in recent)
     return pv / vol if vol else None
+
+
+def adx(candles, period=14):
+    """Average Directional Index (Wilder). Trend strength, 0-100; below ~20 usually means a range."""
+    n = len(candles)
+    out = [None] * n
+    if n < period * 2 + 1:
+        return out
+    tr, plus_dm, minus_dm = [0.0], [0.0], [0.0]
+    for i in range(1, n):
+        up = candles[i]["high"] - candles[i - 1]["high"]
+        down = candles[i - 1]["low"] - candles[i]["low"]
+        plus_dm.append(up if up > down and up > 0 else 0.0)
+        minus_dm.append(down if down > up and down > 0 else 0.0)
+        pc = candles[i - 1]["close"]
+        tr.append(max(candles[i]["high"] - candles[i]["low"], abs(candles[i]["high"] - pc), abs(candles[i]["low"] - pc)))
+    s_tr, s_p, s_m = sum(tr[1:period + 1]), sum(plus_dm[1:period + 1]), sum(minus_dm[1:period + 1])
+    dx = []
+    for i in range(period, n):
+        if i > period:
+            s_tr = s_tr - s_tr / period + tr[i]
+            s_p = s_p - s_p / period + plus_dm[i]
+            s_m = s_m - s_m / period + minus_dm[i]
+        pdi = 100.0 * s_p / s_tr if s_tr else 0.0
+        mdi = 100.0 * s_m / s_tr if s_tr else 0.0
+        dx.append(100.0 * abs(pdi - mdi) / (pdi + mdi) if (pdi + mdi) else 0.0)
+    if len(dx) < period:
+        return out
+    a = sum(dx[:period]) / period
+    out[period * 2 - 1] = a
+    for j in range(period, len(dx)):
+        a = (a * (period - 1) + dx[j]) / period
+        out[period + j] = a
+    return out

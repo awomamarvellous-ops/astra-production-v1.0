@@ -23,6 +23,10 @@ def validate_safety(s):
         raise ConfigError("leverage must be 1 (spot trading only, no borrowing).")
     if s.risk.max_open_risk_pct < s.risk.risk_per_trade_pct:
         raise ConfigError("max_open_risk_pct must be at least risk_per_trade_pct.")
+    if not (0 < s.risk.weekly_loss_limit_pct <= 20) or not (0 < s.risk.max_drawdown_pct <= 50):
+        raise ConfigError("weekly_loss_limit_pct must be 0-20 and max_drawdown_pct 0-50.")
+    if s.risk.max_consecutive_losses < 1 or s.risk.loss_pause_hours < 0:
+        raise ConfigError("max_consecutive_losses must be at least 1 and loss_pause_hours cannot be negative.")
     if s.risk.maximum_open_trades < 1:
         raise ConfigError("maximum_open_trades must be at least 1.")
 

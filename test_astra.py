@@ -14,10 +14,17 @@ from astra_bot import Bot
 from astra_brokers import DemoBroker, FillUncertain, SimBroker, floor_to_step, fmt_decimal
 from astra_config import ConfigError, load_settings
 from astra_db import connect, get_state, set_state
+import io
+import zipfile
+
+import astra_charts
+import astra_data
+import astra_features
+import astra_insights
 from astra_exchange import BybitAPIError, ExchangeError
 from astra_guard import AccountGuard
 from astra_reconcile import reconcile
-from astra_stats import format_stats, strategy_stats
+from astra_stats import format_stats, strategy_stats, wilson
 from astra_risk import can_open, position_size
 from astra_safety import is_owner, validate_safety
 from astra_strategies import STRATEGIES, Signal
@@ -51,12 +58,19 @@ def breakout_candles():
 class FakeAPI:
     def __init__(self):
         self.sent, self.docs, self.pinned = [], [], None
-        self.calls = []
+        self.calls, self.photos, self.edits, self.last_markup = [], [], [], None
+
+    def send_photo(self, chat_id, filename, content, caption=""):
+        self.photos.append((filename, content))
+        return {"message_id": 1}
 
     def call(self, method, http_timeout=15, **p):
         self.calls.append(method)
         if method == "sendMessage":
             self.sent.append(p["text"])
+            self.last_markup = p.get("reply_markup")
+        if method == "editMessageText":
+            self.edits.append(p)
         if method == "getChat":
             return {"pinned_message": self.pinned} if self.pinned else {}
         if method == "pinChatMessage":
@@ -623,7 +637,7 @@ class RiskV11(unittest.TestCase):
     def test_risk_command(self):
         bot, api, *_ = make_bot()
         send(bot, "/risk")
-        self.assertIn("Leverage 1x", api.sent[-1])
+        self.assertIn("leverage 1x", api.sent[-1])
         self.assertIn("Combined open risk", api.sent[-1])
 
 
@@ -727,6 +741,325 @@ class AlertTests(unittest.TestCase):
         b.close_trade(tid, 100.0, "manual")
         row = conn.execute("SELECT entry_order_id, exit_order_id FROM trades").fetchone()
         self.assertTrue(row[0] and row[1] and row[0] != row[1])
+
+
+def candles_hlc(*rows):
+    return [{"time": 1000 + i, "open": c, "high": h, "low": l, "close": c, "volume": 1} for i, (h, l, c) in enumerate(rows)]
+
+
+def add_decision(conn, n, symbol="X/USDT", outcome="target", reason="4h trend is not up", regime="range", risk_pct=0.015):
+    """Inserts a judged decision plus a rejected signal pointing at it."""
+    conn.execute("INSERT INTO decision_points(symbol, candle_time, price, atr, regime, volatility, trend_4h, adx_4h, rsi_1h, hour_utc) "
+                 "VALUES(?,?,?,?,?,?,?,?,?,?)", (symbol, n * 3_600_000 * 49, 100.0, 1.0, regime, "normal", "flat", 15.0, 55.0, 3))
+    did = conn.execute("SELECT id FROM decision_points WHERE symbol=? AND candle_time=?", (symbol, n * 3_600_000 * 49)).fetchone()[0]
+    final = {"target": 2.0, "stop": -1.0, "time": 0.2}[outcome]
+    conn.execute("INSERT INTO signal_outcomes(decision_id, status, entry, stop, target, risk_pct, rr, horizon_bars, outcome, "
+                 "bars_to_hit, mfe_r, mae_r, final_r) VALUES(?, 'resolved', 100, 98.5, 103, ?, 2.0, 48, ?, 5, 1.0, 0.5, ?)",
+                 (did, risk_pct, outcome, final))
+    conn.execute("INSERT INTO signals(symbol, timeframe, strategy_version, strategy, score, status, reject_reason, decision_id) "
+                 "VALUES(?, '1h', 't', 'breakout', 0, 'rejected', ?, ?)", (symbol, reason, did))
+    conn.commit()
+
+
+class RegressionFromLiveRun(unittest.TestCase):
+    """Bugs seen on the real Bybit demo deployment of v1.1.0."""
+
+    def test_testtrade_orders_do_not_trigger_a_reconcile_mismatch(self):
+        bot, api, conn, broker, _ = make_bot(env="demo")
+        send(bot, "/testtrade")
+        self.assertIn("TEST OK", api.sent[-1])
+        issues = reconcile(conn, broker.client, "exchange_demo", ["BTC/USDT"], {"BTC/USDT": 100.0})[0]
+        self.assertEqual([i for i in issues if i.level == "CRITICAL"], [])
+
+    def test_changing_amounts_do_not_repeat_the_same_alert(self):
+        bot, api, conn, broker, _ = make_bot(env="demo")
+        set_state(conn, "watchlist", "DOGE/USDT")
+        broker.client.holdings["DOGE"] = 1000.0
+        bot.run_reconcile(auto=True)
+        broker.client.holdings["DOGE"] = 1001.0
+        bot.run_reconcile(auto=True)
+        bot.run_reconcile(auto=True)
+        self.assertEqual(sum("Reconciliation notice" in m for m in api.sent), 1)
+        self.assertTrue(any("bought or held outside Astra" in m for m in api.sent))
+        self.assertFalse(bot.halted())
+
+
+class DecisionData(unittest.TestCase):
+    def test_scan_records_features_and_links_every_signal(self):
+        bot, api, conn, broker, _ = make_bot()
+        bot.tick()
+        rows = conn.execute("SELECT * FROM decision_points").fetchall()
+        self.assertGreaterEqual(len(rows), 1)
+        for col in ("regime", "volatility", "trend_4h", "adx_4h", "rsi_1h", "atr_pct", "atr_percentile", "volume_ratio"):
+            self.assertIsNotNone(rows[0][col], col)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM signals WHERE decision_id IS NULL").fetchone()[0], 0)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM signal_outcomes WHERE status='pending'").fetchone()[0], len(rows))
+        bot.last_scan = 0
+        bot.tick()
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM decision_points").fetchone()[0], len(rows))   # same candle, no duplicate
+
+    def test_model_version_is_recorded(self):
+        bot, api, conn, *_ = make_bot()
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM model_versions").fetchone()[0], 1)
+        send(bot, "/models")
+        self.assertIn("v1.0.0", api.sent[-1])
+
+    def test_features_and_regime(self):
+        c1 = breakout_candles()
+        f = astra_features.compute_features(c1, agg4(c1))
+        self.assertEqual(f["trend_4h"], "up")
+        self.assertIn(f["regime"], ("uptrend", "range", "transition"))
+        self.assertGreater(f["atr_pct"], 0)
+        self.assertIsNone(astra_features.compute_features(c1[:30], agg4(c1[:30])))
+        self.assertAlmostEqual(astra_features.correlation([1, 2, 3, 4, 5, 6, 7, 8, 9, 10], [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]), 1.0)
+
+    def test_triple_barrier_labels(self):
+        W = astra_data.walk_barriers
+        r = W(candles_hlc((101, 99.5, 100), (105, 100, 104)), 100, 98, 104, 5, 2.0)
+        self.assertEqual((r["outcome"], r["bars"], r["final_r"]), ("target", 2, 2.0))
+        self.assertAlmostEqual(r["mfe"], 2.5)
+        self.assertEqual(W(candles_hlc((100.5, 97.9, 98)), 100, 98, 104, 5, 2.0)["outcome"], "stop")
+        self.assertEqual(W(candles_hlc((105, 97, 100)), 100, 98, 104, 5, 2.0)["outcome"], "stop")      # both touched: stop first
+        quiet = candles_hlc(*[(101, 99.5, 100.4)] * 5)
+        r = W(quiet, 100, 98, 104, 5, 2.0)
+        self.assertEqual(r["outcome"], "time")
+        self.assertAlmostEqual(r["final_r"], 0.2)
+        self.assertIsNone(W(candles_hlc(*[(101, 99.5, 100)] * 3), 100, 98, 104, 5, 2.0))
+
+    def test_outcomes_are_resolved_from_later_closed_candles_only(self):
+        conn = connect(":memory:")
+        feats = {"price": 100.0, "atr": 1.0}
+        did = astra_data.record_decision(conn, "X/USDT", 500, feats, "t")
+        later = [{"time": 501, "open": 100, "high": 101, "low": 99.5, "close": 100.5, "volume": 1},
+                 {"time": 502, "open": 100.5, "high": 104, "low": 100, "close": 103.5, "volume": 1},
+                 {"time": 503, "open": 103, "high": 200, "low": 1, "close": 150, "volume": 1}]       # unfinished candle: ignored
+
+        class M:
+            def get_candles(self, *a, **k):
+                return later
+        self.assertEqual(astra_data.resolve_outcomes(conn, M()), 1)
+        row = conn.execute("SELECT * FROM signal_outcomes WHERE decision_id=?", (did,)).fetchone()
+        self.assertEqual((row["status"], row["outcome"], row["bars_to_hit"]), ("resolved", "target", 2))
+
+    def test_orders_and_risk_events_are_recorded(self):
+        bot, api, conn, broker, _ = make_bot()
+        send(bot, "/auto on")
+        bot.tick()
+        orders = conn.execute("SELECT * FROM execution_orders WHERE side='Buy'").fetchall()
+        self.assertTrue(orders and orders[0]["status"] == "filled" and orders[0]["slippage_pct"] > 0)
+        send(bot, "/close BTC")
+        self.assertTrue(conn.execute("SELECT COUNT(*) FROM execution_orders WHERE side='Sell'").fetchone()[0] >= 1)
+        send(bot, "/stop")
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM risk_events WHERE kind='manual_stop'").fetchone()[0], 1)
+        bot2, api2, conn2, broker2, _ = make_bot(env="demo", client=FakeDemoClient(reject=True))
+        send(bot2, "/auto on")
+        bot2.tick()
+        self.assertTrue(conn2.execute("SELECT COUNT(*) FROM execution_orders WHERE status='rejected'").fetchone()[0] >= 1)
+
+    def test_snapshots_record_portfolio_state(self):
+        bot, api, conn, *_ = make_bot()
+        bot.tick()
+        row = conn.execute("SELECT * FROM portfolio_snapshots").fetchone()
+        self.assertEqual(row["environment"], "simulation")
+        self.assertGreater(row["equity"], 0)
+
+    def test_v1_1_database_gets_decision_link_column(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "v11.db")
+            c = sqlite3.connect(path)
+            c.executescript("CREATE TABLE signals (id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, timeframe TEXT NOT NULL, "
+                            "strategy_version TEXT NOT NULL, score REAL NOT NULL, status TEXT NOT NULL);")
+            c.commit()
+            c.close()
+            conn = connect(path)
+            self.assertIn("decision_id", [r["name"] for r in conn.execute("PRAGMA table_info(signals)")])
+
+
+class InsightsTests(unittest.TestCase):
+    def test_wilson_interval(self):
+        lo, hi = wilson(5, 10)
+        self.assertAlmostEqual(lo, 0.237, places=2)
+        self.assertAlmostEqual(hi, 0.763, places=2)
+        self.assertEqual(wilson(0, 0), (0.0, 1.0))
+
+    def test_rejection_verdicts_need_enough_data(self):
+        conn = connect(":memory:")
+        for i in range(40):
+            add_decision(conn, i, outcome="target" if i < 24 else "stop", reason="4h trend is not up")        # 60% hit rate
+        for i in range(40):
+            add_decision(conn, 100 + i, outcome="target" if i < 8 else "stop", reason="RSI not oversold")      # 20% hit rate
+        for i in range(10):
+            add_decision(conn, 200 + i, outcome="target", reason="no pullback to EMA20")
+        text = astra_insights.rejection_report(conn)
+        lines = {l.split(":")[0]: l for l in text.splitlines()}
+        self.assertIn("clearly above break-even", lines["- 4h trend is not up"])
+        self.assertIn("clearly below break-even", lines["- RSI not oversold"])
+        self.assertIn("too few to judge", lines["- no pullback to EMA20"])
+
+    def test_overlapping_hourly_decisions_are_not_counted_as_independent(self):
+        conn = connect(":memory:")
+        for i in range(120):                               # 120 consecutive hours: all share nearly the same future
+            add_decision(conn, 0, symbol="S%d/USDT" % i, outcome="target" if i < 80 else "stop", reason="RSI not oversold")
+            conn.execute("UPDATE decision_points SET candle_time=? WHERE symbol=?", (i * 3_600_000, "S%d/USDT" % i))
+        conn.commit()
+        text = astra_insights.rejection_report(conn)
+        self.assertIn("120 cases (~3 independent)", text)
+        self.assertIn("too few to judge", text)
+
+    def test_reason_numbers_are_normalised(self):
+        self.assertEqual(astra_insights.normalize_reason("score 65 below minimum 75"), "score # below minimum #")
+
+    def test_insights_flag_only_well_supported_patterns_and_warn_about_chance(self):
+        conn = connect(":memory:")
+        for i in range(60):
+            add_decision(conn, i, outcome="target" if i < 40 else "stop", regime="range")
+        text = astra_insights.insights_report(conn)
+        self.assertIn("regime=range", text)
+        self.assertIn("not proof", text)
+        self.assertIn("below 200", text)
+        self.assertIn("No decisions", astra_insights.insights_report(connect(":memory:")))
+
+    def test_strategy_stats_include_expectancy_and_confidence(self):
+        conn = connect(":memory:")
+        for pnl, r in ((100, 2.0), (-50, -1.0), (100, 2.0), (-50, -1.0)):
+            conn.execute("INSERT INTO trades(symbol, environment, strategy_version, strategy, side, qty, entry_price, stop_loss, take_profit, "
+                         "status, pnl, fees, closed_at, r_multiple) VALUES('X','simulation','t','breakout','buy',1,10,9,12,'closed',?,1,datetime('now'),?)", (pnl, r))
+        conn.commit()
+        s = strategy_stats(conn, "simulation", "breakout")
+        self.assertAlmostEqual(s["expectancy_r"], 0.5)
+        self.assertIsNotNone(s["sqn"])
+        self.assertLess(s["win_ci"][0], 50.0)
+        self.assertGreater(s["win_ci"][1], 50.0)
+        self.assertIn("expectancy +0.50R", format_stats("breakout", s))
+
+
+class NewRiskControls(unittest.TestCase):
+    def setUp(self):
+        self.s = load_settings(env={})
+        self.conn = connect(":memory:")
+
+    def add_closed(self, pnl, when):
+        self.conn.execute("INSERT INTO trades(symbol, environment, strategy_version, side, qty, entry_price, stop_loss, take_profit, status, "
+                          "pnl, fees, closed_at, r_multiple) VALUES('X/USDT','simulation','t','buy',1,10,9,12,'closed',?,0,datetime('now', ?),0)",
+                          (pnl, when))
+        self.conn.commit()
+
+    def test_weekly_loss_limit(self):
+        self.add_closed(-300, "-3 days")
+        self.add_closed(-300, "-4 days")                      # -6% over the week, nothing today
+        ok, why = can_open(self.conn, self.s, 10000, "Y/USDT", "simulation")
+        self.assertEqual((ok, why), (False, "weekly loss limit reached"))
+
+    def test_old_losses_do_not_count_for_the_week(self):
+        self.add_closed(-600, "-9 days")
+        self.assertTrue(can_open(self.conn, self.s, 10000, "Y/USDT", "simulation")[0])
+
+    def test_consecutive_loss_pause_and_expiry(self):
+        for _ in range(3):
+            self.add_closed(-10, "-1 hours")
+        ok, why = can_open(self.conn, self.s, 10000, "Y/USDT", "simulation")
+        self.assertFalse(ok)
+        self.assertIn("consecutive-loss pause", why)
+        conn2 = connect(":memory:")
+        self.conn = conn2
+        for _ in range(3):
+            self.add_closed(-10, "-7 hours")
+        self.assertTrue(can_open(conn2, self.s, 10000, "Y/USDT", "simulation")[0])
+
+    def test_a_win_breaks_the_streak(self):
+        self.add_closed(-10, "-3 hours")
+        self.add_closed(+10, "-2 hours")
+        self.add_closed(-10, "-1 hours")
+        self.assertTrue(can_open(self.conn, self.s, 10000, "Y/USDT", "simulation")[0])
+
+    def test_max_drawdown_triggers_emergency_stop_until_resumed(self):
+        bot, api, conn, *_ = make_bot()
+        set_state(conn, "peak_equity_simulation", "12000")
+        bot.check_drawdown()
+        self.assertTrue(bot.halted())
+        self.assertTrue(any("MAX DRAWDOWN" in m for m in api.sent))
+        n = len(api.sent)
+        bot.check_drawdown()
+        self.assertEqual(len(api.sent), n)                    # not repeated
+        send(bot, "/resume")
+        self.assertIn("reference was reset", api.sent[-1])
+        bot.check_drawdown()
+        self.assertFalse(bot.halted())
+
+
+class DashboardTests(unittest.TestCase):
+    def test_menu_shows_buttons_and_state(self):
+        bot, api, conn, *_ = make_bot()
+        send(bot, "/menu")
+        self.assertIn("ASTRA v", api.sent[-1])
+        labels = [b["text"] for row in api.last_markup["inline_keyboard"] for b in row]
+        for want in ("📊 Status", "🛡 Risk", "📤 Export data", "🛑 STOP"):
+            self.assertIn(want, labels)
+
+    def test_button_edits_the_same_message_with_navigation(self):
+        bot, api, conn, *_ = make_bot()
+        bot.handle_update({"update_id": 1, "callback_query": {"id": "c", "from": {"id": OWNER}, "data": "m:status",
+                                                              "message": {"message_id": 77}}})
+        edit = api.edits[-1]
+        self.assertEqual(edit["message_id"], 77)
+        self.assertIn("Realised", edit["text"])
+        nav = [b["callback_data"] for row in edit["reply_markup"]["inline_keyboard"] for b in row]
+        self.assertEqual(nav, ["m:menu", "m:status"])
+
+    def test_auto_and_stop_buttons(self):
+        bot, api, conn, *_ = make_bot()
+        before = bot.mode()
+        bot.handle_update({"update_id": 1, "callback_query": {"id": "c", "from": {"id": OWNER}, "data": "m:auto", "message": {"message_id": 5}}})
+        self.assertNotEqual(bot.mode(), before)
+        bot.handle_update({"update_id": 2, "callback_query": {"id": "c", "from": {"id": OWNER}, "data": "m:stop", "message": {"message_id": 5}}})
+        self.assertTrue(bot.halted())
+        labels = [b["text"] for row in api.edits[-1]["reply_markup"]["inline_keyboard"] for b in row]
+        self.assertIn("▶ Resume", labels)
+
+    def test_stranger_cannot_press_buttons(self):
+        bot, api, conn, *_ = make_bot()
+        bot.handle_update({"update_id": 1, "callback_query": {"id": "c", "from": {"id": 1}, "data": "m:stop", "message": {"message_id": 5}}})
+        self.assertFalse(bot.halted())
+
+    def test_charts_are_real_png_images(self):
+        conn = connect(":memory:")
+        for i, eq in enumerate((10000, 10050, 10020, 10120, 10080)):
+            conn.execute("INSERT INTO portfolio_snapshots(environment, equity, open_trades) VALUES('simulation', ?, 0)", (eq,))
+        conn.commit()
+        for png in (astra_charts.equity_chart(conn, "simulation"), astra_charts.drawdown_chart(conn, "simulation"),
+                    astra_charts.strategy_chart(conn, "simulation", list(STRATEGIES))):
+            self.assertTrue(png.startswith(b"\x89PNG"))
+        self.assertIsNone(astra_charts.equity_chart(connect(":memory:"), "simulation"))
+
+    def test_chart_command_sends_a_photo(self):
+        bot, api, conn, *_ = make_bot()
+        for eq in (10000, 10100, 10050):
+            conn.execute("INSERT INTO portfolio_snapshots(environment, equity, open_trades) VALUES('simulation', ?, 0)", (eq,))
+        conn.commit()
+        send(bot, "/chart equity")
+        self.assertEqual(len(api.photos), 1)
+        send(bot, "/chart nonsense")
+        self.assertIn("Use /chart", api.sent[-1])
+
+    def test_export_contains_every_dataset_and_a_readme(self):
+        bot, api, conn, *_ = make_bot()
+        bot.tick()
+        send(bot, "/export")
+        z = zipfile.ZipFile(io.BytesIO(api.docs[-1]["_bytes"] if "_bytes" in api.docs[-1] else b""))
+        names = set(z.namelist())
+        self.assertTrue({"README.txt", "decisions.csv", "signals.csv", "trades.csv", "orders.csv", "risk_events.csv", "portfolio.csv"} <= names)
+        self.assertIn("HYPOTHETICAL", z.read("README.txt").decode())
+        self.assertGreater(len(z.read("decisions.csv").decode().splitlines()), 1)
+
+    def test_information_commands_all_answer(self):
+        bot, api, conn, *_ = make_bot()
+        bot.tick()
+        for cmd in ("/regime", "/intelligence", "/health", "/drawdown", "/insights", "/rejected", "/models", "/performance", "/kill"):
+            before = len(api.sent)
+            send(bot, cmd)
+            self.assertEqual(len(api.sent), before + 1, cmd)
+            self.assertTrue(api.sent[-1].strip(), cmd)
+        self.assertTrue(bot.halted())                         # /kill is the emergency stop
 
 
 class BackupTests(unittest.TestCase):

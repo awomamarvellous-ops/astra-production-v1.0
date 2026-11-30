@@ -22,6 +22,10 @@ risk:
   max_open_risk_pct: 2.0       # all open stops combined may lose at most this much
   daily_loss_limit_pct: 2.0
   leverage: 1                  # spot only: no borrowing, must stay 1
+  weekly_loss_limit_pct: 5.0   # realised loss over the last 7 days that stops new trades
+  max_consecutive_losses: 3    # this many losses in a row pauses new trades...
+  loss_pause_hours: 6          # ...for this long
+  max_drawdown_pct: 10.0       # equity this far below its peak triggers the emergency stop
 
 watchlist:
   - BTC/USDT

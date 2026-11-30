@@ -1,6 +1,6 @@
-# Upgrading from v1.0.x to v1.1.0
-Replace/add these files in your GitHub repo (same names overwrite): astra_config.py, astra_safety.py, astra_db.py,
-astra_risk.py, astra_exchange.py, astra_brokers.py, astra_bot.py, main.py, config.yaml, README.md, test_astra.py
-and add the NEW files astra_guard.py, astra_reconcile.py, astra_stats.py. Render redeploys by itself.
-Your database upgrades automatically. Environment variables stay the same. After it restarts send /status
-(it should say v1.1.0), then /verify and /reconcile.
+# Upgrading to v1.2.0
+Upload ALL files in this zip to the root of your GitHub repo (same names overwrite; new files are added).
+requirements.txt now lists Pillow, so Render installs it on the next deploy (charts need it).
+Your database upgrades itself (new tables and columns); nothing is lost. Environment variables stay the same.
+After Render restarts: send /status (it should say v1.2.0), then /resume if trading is still stopped, then /menu.
+The first insights need about two days of data: Astra judges each hourly decision 48 hours after it is made.

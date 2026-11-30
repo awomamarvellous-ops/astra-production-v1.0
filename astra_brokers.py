@@ -4,6 +4,7 @@ import logging
 import time
 from decimal import Decimal
 
+from astra_data import record_order
 from astra_db import get_state, set_state
 from astra_exchange import BybitAPIError, ExchangeError, new_link_id
 
@@ -105,6 +106,8 @@ class SimBroker(BrokerBase):
             return None
         tid = self._insert_trade(signal, signal_id, qty, fill, fee)
         self._set_cash(self.cash() - cost)
+        record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), qty,
+                     signal.entry, qty, fill, fee, 0, "filled", trade_id=tid)
         return tid
 
     def close_trade(self, trade_id, price, reason):
@@ -117,6 +120,8 @@ class SimBroker(BrokerBase):
         fee = fill * t["qty"] * FEE
         pnl = self._finalize_close(t, fill, fee, reason)
         self._set_cash(self.cash() + fill * t["qty"] - fee)
+        record_order(self.conn, self.environment, t["symbol"], "Sell", t["strategy"], t["qty"], price, t["qty"],
+                     fill, fee, 0, "filled", trade_id=t["id"], note=reason)
         return pnl
 
     def equity(self, prices):
@@ -205,18 +210,29 @@ class DemoBroker(BrokerBase):
             if float(q) < rules["min_qty"] or float(q) * signal.entry < rules["min_amt"]:
                 self.last_error = "order below the exchange minimum size"
                 return None
+            started = time.time()
             order_id, execs = self._place_and_confirm(signal.symbol, "Buy", fmt_decimal(q))
-        except FillUncertain:
+            latency = int((time.time() - started) * 1000)
+        except FillUncertain as exc:
+            record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), float(q),
+                         signal.entry, 0.0, 0.0, 0.0, 0, "uncertain", note=str(exc))
             raise
         except ExchangeError as exc:
             self.last_error = str(exc)
+            record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), qty,
+                         signal.entry, 0.0, 0.0, 0.0, 0, "rejected", note=str(exc))
             return None
         got = sum(e["qty"] for e in execs)
         avg = sum(e["qty"] * e["price"] for e in execs) / got
         fee_base = sum(e["fee"] for e in execs if e["fee_coin"] == base)
         fee_quote = sum(e["fee"] for e in execs if e["fee_coin"] != base)
         net_qty = got - fee_base
-        return self._insert_trade(signal, signal_id, net_qty, avg, fee_base * avg + fee_quote, order_id)
+        fee_value = fee_base * avg + fee_quote
+        tid = self._insert_trade(signal, signal_id, net_qty, avg, fee_value, order_id)
+        record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), float(q),
+                     signal.entry, got, avg, fee_value, latency, "filled" if got >= float(q) * 0.99 else "partial",
+                     trade_id=tid, order_id=order_id)
+        return tid
 
     def close_trade(self, trade_id, price, reason):
         t = self.conn.execute(
@@ -233,9 +249,13 @@ class DemoBroker(BrokerBase):
         q = floor_to_step(t["qty"], rules["step"])
         if float(q) < rules["min_qty"]:
             raise ExchangeError("remaining %s amount is below the exchange minimum; close it in the Bybit app" % base)
+        started = time.time()
         order_id, execs = self._place_and_confirm(t["symbol"], "Sell", fmt_decimal(q))
+        latency = int((time.time() - started) * 1000)
         sold = sum(e["qty"] for e in execs)
         avg = sum(e["qty"] * e["price"] for e in execs) / sold
         fee = sum(e["fee"] for e in execs if e["fee_coin"] != base) + \
             sum(e["fee"] for e in execs if e["fee_coin"] == base) * avg
+        record_order(self.conn, self.environment, t["symbol"], "Sell", t["strategy"], float(q), price, sold, avg, fee,
+                     latency, "filled" if sold >= float(q) * 0.99 else "partial", trade_id=t["id"], order_id=order_id, note=reason)
         return self._finalize_close(t, avg, fee, reason, proceeds=sold * avg, order_id=order_id)
