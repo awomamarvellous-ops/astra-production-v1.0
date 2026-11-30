@@ -1,7 +1,9 @@
 """Offline test suite. Run: python -m unittest -v test_astra   (no internet or keys needed)."""
 import os
 import random
+import sqlite3
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 
@@ -13,6 +15,9 @@ from astra_brokers import DemoBroker, FillUncertain, SimBroker, floor_to_step, f
 from astra_config import ConfigError, load_settings
 from astra_db import connect, get_state, set_state
 from astra_exchange import BybitAPIError, ExchangeError
+from astra_guard import AccountGuard
+from astra_reconcile import reconcile
+from astra_stats import format_stats, strategy_stats
 from astra_risk import can_open, position_size
 from astra_safety import is_owner, validate_safety
 from astra_strategies import STRATEGIES, Signal
@@ -97,6 +102,29 @@ class FakeDemoClient:
     def __init__(self, fail_fill=False, reject=False):
         self.orders, self.fail_fill, self.reject = [], fail_fill, reject
         self.price = 100.0
+        self.holdings = {}
+        self.history = []              # executions Bybit "remembers"
+        self.extra_open_orders = []
+        self.key = {"readOnly": 0, "uta": 1, "userID": 777001,
+                    "permissions": {"Spot": ["SpotTrade"], "Wallet": ["AccountTransfer"]}}
+        self.unreachable = False
+
+    def apply_funds(self, coin, amount):
+        return {}
+
+    def api_key_info(self):
+        if self.unreachable:
+            raise ExchangeError("Network error: timed out")
+        return dict(self.key)
+
+    def wallet_balances(self):
+        return dict(self.holdings, USDT=50000.0)
+
+    def open_orders(self, symbol):
+        return [o for o in self.extra_open_orders if o["symbol"] == symbol]
+
+    def recent_executions(self, symbol, hours=24):
+        return [e for e in self.history if e["symbol"] == symbol]
 
     def total_equity(self):
         return 50000.0
@@ -110,7 +138,7 @@ class FakeDemoClient:
     def market_order(self, symbol, side, qty, link):
         if self.reject:
             raise BybitAPIError(170131, "Insufficient balance")
-        self.orders.append((side, qty))
+        self.orders.append((side, qty, symbol, link))
         return "ord%d" % len(self.orders)
 
     def find_order(self, symbol, link):
@@ -119,10 +147,17 @@ class FakeDemoClient:
     def executions(self, symbol, order_id):
         if self.fail_fill:
             return []
-        side, qty = self.orders[-1]
+        if order_id in [h["orderId"] for h in self.history]:
+            return []
+        side, qty, sym, link = self.orders[-1]
         q = float(qty)
+        base = sym.split("/")[0]
+        self.history.append({"orderId": order_id, "link": link, "side": side, "qty": q, "symbol": sym,
+                             "time": int(time.time() * 1000) + 1})
         if side == "Buy":
-            return [{"qty": q, "price": self.price, "fee": q * 0.001, "fee_coin": symbol.split("/")[0]}]
+            self.holdings[base] = self.holdings.get(base, 0.0) + q * 0.999
+            return [{"qty": q, "price": self.price, "fee": q * 0.001, "fee_coin": base}]
+        self.holdings[base] = self.holdings.get(base, 0.0) - q
         return [{"qty": q, "price": self.price, "fee": q * self.price * 0.001, "fee_coin": "USDT"}]
 
 
@@ -130,9 +165,15 @@ def make_bot(env="sim", market=None, minimum_score=75, client=None):
     s = load_settings(env={"TELEGRAM_BOT_TOKEN": "x"})
     s = replace(s, strategy=replace(s.strategy, minimum_score=minimum_score))
     conn = connect(":memory:")
-    broker = SimBroker(conn, "t") if env == "sim" else DemoBroker(conn, "t", client or FakeDemoClient(), sleep=lambda x: None)
+    guard = None
+    if env == "sim":
+        broker = SimBroker(conn, "t")
+    else:
+        client = client or FakeDemoClient()
+        guard = AccountGuard(conn, client)
+        broker = DemoBroker(conn, "t", client, sleep=lambda x: None, guard=guard)
     api, backup = FakeAPI(), FakeBackup()
-    bot = Bot(s, conn, api, market or FakeMarket(breakout_candles()), broker, backup)
+    bot = Bot(s, conn, api, market or FakeMarket(breakout_candles()), broker, backup, guard)
     return bot, api, conn, broker, backup
 
 
@@ -269,7 +310,7 @@ class RiskAndSim(unittest.TestCase):
         conn = connect(":memory:")
         b = SimBroker(conn, "t")
         sig = Signal("X/USDT", "1h", 80, 100.0, 97.0, 106.0, 2.0, "t", "r", True)
-        b.open_position(sig, 60)
+        b.open_position(sig, 80)
         b.check_exits("X/USDT", {"low": 90, "high": 100})
         ok, why = can_open(conn, s, 10000, "Y/USDT", "simulation")
         self.assertFalse(ok)
@@ -313,6 +354,17 @@ class DemoBrokerTests(unittest.TestCase):
         with self.assertRaises(FillUncertain):
             b.open_position(self.sig(), 10.0)
 
+    def test_zero_starting_equity_is_replaced_by_first_funded_balance(self):
+        conn = connect(":memory:")
+        client = FakeDemoClient()
+        client.total_equity = lambda: 0.0
+        b = DemoBroker(conn, "t", client, sleep=lambda x: None)
+        self.assertEqual(float(get_state(conn, "demo_start_equity")), 0.0)
+        client.total_equity = lambda: 9991.10
+        self.assertAlmostEqual(b.start_equity(), 9991.10)
+        client.total_equity = lambda: 12000.0          # later changes must not move the baseline
+        self.assertAlmostEqual(b.start_equity(), 9991.10)
+
     def test_demo_trades_are_invisible_to_sim_broker(self):
         conn = connect(":memory:")
         d = DemoBroker(conn, "t", FakeDemoClient(), sleep=lambda x: None)
@@ -332,8 +384,11 @@ class BotTests(unittest.TestCase):
         bot, api, conn, broker, backup = make_bot()
         send(bot, "/auto on")
         bot.tick()
-        self.assertTrue(any("TRADE OPENED" in m for m in api.sent))
+        self.assertTrue(any(m.startswith("ORDER FILLED") for m in api.sent))
         self.assertIn("trade opened", backup.reasons)
+        order = [m.split(":")[0] for m in api.sent if m.startswith("ORDER")]
+        self.assertEqual(order[:2], ["ORDER SUBMITTED", "ORDER FILLED"])
+        self.assertTrue(any("Stop-loss ARMED" in m for m in api.sent))
         send(bot, "/status")
         send(bot, "/positions")
         send(bot, "/strategies")
@@ -372,9 +427,25 @@ class BotTests(unittest.TestCase):
         bot, api, conn, broker, backup = make_bot(env="demo")
         send(bot, "/auto on")
         bot.tick()
-        self.assertEqual(len(broker.open_trades()), 2)          # capped by maximum_open_trades = 2
+        self.assertGreaterEqual(len(broker.open_trades()), 2)
+        self.assertLessEqual(len(broker.open_trades()), 4)      # capped by maximum_open_trades and combined risk
         send(bot, "/status")
         self.assertIn("Bybit demo account", api.sent[-1])
+        self.assertIn("Realised", api.sent[-1])
+
+    def test_testtrade_round_trip_is_kept_out_of_reports(self):
+        bot, api, conn, broker, _ = make_bot(env="demo")
+        send(bot, "/testtrade")
+        self.assertIn("TEST OK", api.sent[-1])
+        self.assertEqual(conn.execute("SELECT environment FROM trades").fetchone()[0], "demo_test")
+        self.assertEqual(broker.open_trades(), [])
+        send(bot, "/report")
+        self.assertIn("no closed trades", api.sent[-1])
+
+    def test_testtrade_refused_in_simulation(self):
+        bot, api, *_ = make_bot()
+        send(bot, "/testtrade")
+        self.assertIn("only works in Bybit demo", api.sent[-1])
 
     def test_unconfirmed_fill_halts_trading(self):
         bot, api, conn, broker, _ = make_bot(env="demo", client=FakeDemoClient(fail_fill=True))
@@ -395,6 +466,267 @@ class BotTests(unittest.TestCase):
         bot.tick()
         self.assertEqual(broker.open_trades(), [])
         self.assertTrue(any("TRADE CLOSED" in m for m in api.sent))
+
+
+class GuardTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = connect(":memory:")
+        self.client = FakeDemoClient()
+        self.guard = AccountGuard(self.conn, self.client)
+
+    def test_good_demo_key_passes_and_pins_account(self):
+        self.assertTrue(self.guard.verify())
+        self.assertEqual(get_state(self.conn, "demo_account_uid"), "777001")
+        self.assertEqual(self.guard.can_open(), (True, ""))
+
+    def test_changed_account_is_refused_until_confirmed(self):
+        self.guard.verify()
+        self.client.key["userID"] = 999002
+        self.assertFalse(self.guard.verify())
+        self.assertEqual(self.guard.state, "mismatch")
+        self.assertFalse(self.guard.can_open()[0])
+        self.assertFalse(self.guard.can_close()[0])
+        self.assertTrue(self.guard.accept_new_account())
+        self.assertTrue(self.guard.can_open()[0])
+
+    def test_unsafe_keys_are_refused(self):
+        self.client.key["readOnly"] = 1
+        self.assertFalse(self.guard.verify())
+        self.client.key.update(readOnly=0, permissions={"Spot": ["SpotTrade"], "Wallet": ["Withdraw"]})
+        self.assertFalse(self.guard.verify())
+        self.assertIn("withdraw", self.guard.detail)
+        self.client.key.update(permissions={"Spot": []})
+        self.assertFalse(self.guard.verify())
+        self.client.key.update(permissions={"Spot": ["SpotTrade"]}, uta=0)
+        self.assertFalse(self.guard.verify())
+
+    def test_unreachable_blocks_opening_but_not_closing(self):
+        self.client.unreachable = True
+        self.assertFalse(self.guard.verify())
+        self.assertEqual(self.guard.state, "unreachable")
+        self.assertFalse(self.guard.can_open()[0])
+        self.assertTrue(self.guard.can_close()[0])
+
+    def test_broker_places_no_order_when_unverified(self):
+        self.client.key["readOnly"] = 1
+        b = DemoBroker(self.conn, "t", self.client, sleep=lambda x: None, guard=self.guard)
+        sig = Signal("BTC/USDT", "1h", 80, 100.0, 97.0, 106.0, 2.0, "t", "r", True)
+        self.assertIsNone(b.open_position(sig, 10.0))
+        self.assertEqual(self.client.orders, [])
+        self.assertIn("not verified", b.last_error)
+
+
+class ReconcileTests(unittest.TestCase):
+    def setUp(self):
+        self.bot, self.api, self.conn, self.broker, _ = make_bot(env="demo")
+        self.client = self.broker.client
+        sig = Signal("BTC/USDT", "1h", 80, 100.0, 97.0, 106.0, 2.0, "t", "r", True, "", "pullback")
+        self.tid = self.broker.open_position(sig, 10.0)
+        self.prices = {"BTC/USDT": 100.0}
+
+    def run_rec(self):
+        return reconcile(self.conn, self.client, "exchange_demo", ["BTC/USDT"], self.prices)[0]
+
+    def test_clean_when_database_matches_exchange(self):
+        self.assertEqual(self.run_rec(), [])
+
+    def test_missing_holdings_is_critical(self):
+        self.client.holdings["BTC"] = 0.0
+        self.assertTrue(any(i.level == "CRITICAL" and "wallet holds only" in i.text for i in self.run_rec()))
+
+    def test_untracked_holdings_is_a_warning(self):
+        self.client.holdings["BTC"] += 5.0
+        issues = self.run_rec()
+        self.assertTrue(issues and all(i.level == "WARNING" for i in issues))
+
+    def test_unknown_astra_order_is_critical(self):
+        self.client.history.append({"orderId": "mystery", "link": "astra-xyz", "side": "Buy", "qty": 1.0, "symbol": "BTC/USDT",
+                                    "time": int(time.time() * 1000) + 5})
+        self.assertTrue(any(i.level == "CRITICAL" and "not in the database" in i.text for i in self.run_rec()))
+
+    def test_astra_orders_from_before_the_upgrade_are_ignored(self):
+        self.client.history.append({"orderId": "old", "link": "astra-old", "side": "Buy", "qty": 1.0, "symbol": "BTC/USDT", "time": 5})
+        self.assertEqual(self.run_rec(), [])
+
+    def test_manual_orders_not_made_by_astra_are_ignored(self):
+        self.client.history.append({"orderId": "m", "link": "", "side": "Buy", "qty": 1.0, "symbol": "BTC/USDT"})
+        self.assertEqual(self.run_rec(), [])
+
+    def test_open_order_is_a_warning(self):
+        self.client.extra_open_orders.append({"symbol": "BTC/USDT", "orderId": "o1", "link": "", "side": "Buy", "status": "New"})
+        self.assertEqual([i.level for i in self.run_rec()], ["WARNING"])
+
+    def test_price_through_stop_is_critical(self):
+        self.prices["BTC/USDT"] = 90.0
+        self.assertTrue(any("below its stop" in i.text for i in self.run_rec()))
+
+    def test_bot_halts_on_critical_mismatch_and_reports_clean_later(self):
+        self.client.holdings["BTC"] = 0.0
+        out = self.bot.run_reconcile(auto=True)
+        self.assertIn("CRITICAL", out)
+        self.assertTrue(self.bot.halted())
+        self.assertTrue(any(m.startswith("ALERT") for m in self.api.sent))
+        self.client.holdings["BTC"] = 9.99
+        self.assertIn("CLEAN", self.bot.run_reconcile(auto=True))
+        self.assertTrue(any("clean again" in m for m in self.api.sent))
+
+
+class UpgradeCompatibility(unittest.TestCase):
+    def test_v1_0_database_is_migrated_in_place(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "old.db")
+            c = sqlite3.connect(path)
+            c.executescript("""CREATE TABLE trades (id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER, symbol TEXT NOT NULL,
+                environment TEXT NOT NULL, strategy_version TEXT NOT NULL, side TEXT NOT NULL, qty REAL NOT NULL, entry_price REAL NOT NULL,
+                stop_loss REAL NOT NULL, take_profit REAL NOT NULL, status TEXT NOT NULL DEFAULT 'open');
+                INSERT INTO trades(symbol, environment, strategy_version, side, qty, entry_price, stop_loss, take_profit)
+                VALUES('BTC/USDT','simulation','1.0','buy',1,100,97,106);""")
+            c.commit()
+            c.close()
+            conn = connect(path)
+            cols = [r["name"] for r in conn.execute("PRAGMA table_info(trades)")]
+            self.assertTrue({"strategy", "entry_order_id", "exit_order_id"} <= set(cols))
+            self.assertEqual(conn.execute("SELECT symbol FROM trades").fetchone()[0], "BTC/USDT")
+
+    def test_old_config_without_new_risk_fields_still_loads(self):
+        with tempfile.TemporaryDirectory() as d:
+            text = open("config.yaml").read().replace("  max_open_risk_pct: 2.0       # all open stops combined may lose at most this much\n", "") \
+                .replace("  leverage: 1                  # spot only: no borrowing, must stay 1\n", "")
+            p = os.path.join(d, "old.yaml")
+            open(p, "w").write(text)
+            s = load_settings(p, env={})
+            validate_safety(s)
+            self.assertEqual((s.risk.max_open_risk_pct, s.risk.leverage), (2.0, 1))
+
+
+class RiskV11(unittest.TestCase):
+    def test_combined_open_risk_cap(self):
+        s = load_settings(env={})
+        conn = connect(":memory:")
+        b = SimBroker(conn, "t")
+        for sym in ("A/USDT", "B/USDT", "C/USDT"):
+            sig = Signal(sym, "1h", 80, 100.0, 50.0, 200.0, 2.0, "t", "r", True)
+            self.assertIsNotNone(b.open_position(sig, 1.0))       # about $50 risk each
+        ok, why = can_open(conn, s, 10000, "D/USDT", "simulation", new_risk=49.0)
+        self.assertTrue(ok, why)                           # a 4th trade keeps the total under 2%
+        ok, why = can_open(conn, s, 10000, "D/USDT", "simulation", new_risk=60.0)
+        self.assertFalse(ok)
+        self.assertIn("combined open risk", why)
+
+    def test_config_limits_and_leverage_guard(self):
+        s = load_settings(env={})
+        self.assertEqual((s.risk.maximum_open_trades, s.risk.max_open_risk_pct, s.risk.daily_loss_limit_pct, s.risk.leverage),
+                         (4, 2.0, 2.0, 1))
+        with self.assertRaises(ConfigError):
+            validate_safety(replace(s, risk=replace(s.risk, leverage=3)))
+
+    def test_risk_command(self):
+        bot, api, *_ = make_bot()
+        send(bot, "/risk")
+        self.assertIn("Leverage 1x", api.sent[-1])
+        self.assertIn("Combined open risk", api.sent[-1])
+
+
+class EquityAndStats(unittest.TestCase):
+    def test_status_breaks_down_pnl(self):
+        bot, api, conn, broker, _ = make_bot()
+        sig = Signal("X/USDT", "1h", 80, 100.0, 97.0, 106.0, 2.0, "t", "r", True, "", "breakout")
+        broker.open_position(sig, 10)
+        broker.check_exits("X/USDT", {"low": 99, "high": 107})
+        s = bot.summary()
+        self.assertAlmostEqual(s["change"], s["realised"] + s["unrealised"] + s["other"], places=6)
+        self.assertGreater(s["realised"], 0)
+        self.assertAlmostEqual(s["equity"] - s["baseline"], s["realised"], places=4)
+        send(bot, "/status")
+        self.assertIn("Realised", api.sent[-1])
+        self.assertIn("Unrealised", api.sent[-1])
+        self.assertIn("Fees paid", api.sent[-1])
+
+    def test_fund_after_baseline_is_not_counted_as_profit(self):
+        bot, api, conn, broker, _ = make_bot(env="demo")
+        set_state(conn, "demo_start_equity", "50000.0")
+        send(bot, "/fund 5000")
+        self.assertEqual(float(get_state(conn, "demo_deposits")), 5000.0)
+
+    def test_strategy_statistics(self):
+        conn = connect(":memory:")
+        for pnl, strat in ((100, "breakout"), (-50, "breakout"), (100, "breakout"), (-50, "pullback")):
+            conn.execute("INSERT INTO trades(symbol, environment, strategy_version, strategy, side, qty, entry_price, stop_loss, "
+                         "take_profit, status, pnl, fees, closed_at, r_multiple) VALUES('X/USDT','simulation','t',?,'buy',1,10,9,12,"
+                         "'closed',?,1.0,datetime('now'),0)", (strat, pnl))
+        conn.execute("INSERT INTO signals(symbol, timeframe, strategy_version, strategy, score, status) VALUES('X','1h','t','breakout',10,'rejected')")
+        conn.commit()
+        s = strategy_stats(conn, "simulation", "breakout", 10000)
+        self.assertEqual((s["n"], s["wins"], s["losses"]), (3, 2, 1))
+        self.assertAlmostEqual(s["win_rate"], 66.666, places=2)
+        self.assertEqual((s["avg_win"], s["avg_loss"], s["net"], s["fees"]), (100.0, -50.0, 150.0, 3.0))
+        self.assertAlmostEqual(s["profit_factor"], 4.0)
+        self.assertEqual((s["max_dd"], s["rejected"]), (50.0, 1))
+        self.assertIn("too few to judge", format_stats("breakout", s))
+        self.assertIn("no closed trades", format_stats("x", strategy_stats(conn, "simulation", "oversold_bounce")))
+
+
+class AlertTests(unittest.TestCase):
+    def test_connection_lost_then_restored(self):
+        class Down(FakeMarket):
+            ok = False
+
+            def get_price(self, symbol):
+                if not Down.ok:
+                    raise ExchangeError("down")
+                return super().get_price(symbol)
+
+            def get_candles(self, *a, **k):
+                if not Down.ok:
+                    raise ExchangeError("down")
+                return super().get_candles(*a, **k)
+        bot, api, *_ = make_bot(market=Down(breakout_candles()))
+        for _ in range(3):
+            bot.last_scan = 0
+            bot.tick()
+        self.assertEqual(sum("CONNECTION LOST" in m for m in api.sent), 1)
+        bot.last_scan = 0
+        bot.tick()
+        self.assertEqual(sum("CONNECTION LOST" in m for m in api.sent), 1)     # not repeated
+        Down.ok = True
+        bot.last_scan = 0
+        bot.tick()
+        self.assertTrue(any("Connection restored" in m for m in api.sent))
+
+    def test_daily_loss_limit_alert_sent_once(self):
+        bot, api, conn, broker, _ = make_bot()
+        sig = Signal("X/USDT", "1h", 80, 100.0, 97.0, 106.0, 2.0, "t", "r", True)
+        broker.open_position(sig, 90)
+        broker.check_exits("X/USDT", {"low": 90, "high": 100})          # a big loss
+        bot.check_daily_limit()
+        bot.check_daily_limit()
+        self.assertEqual(sum("DAILY LOSS LIMIT" in m for m in api.sent), 1)
+
+    def test_verify_failure_halts_and_bybit_outage_only_warns(self):
+        bot, api, conn, broker, _ = make_bot(env="demo")
+        broker.client.key["readOnly"] = 1
+        bot.run_verify()
+        self.assertTrue(bot.halted())
+        self.assertTrue(any("account verification failed" in m for m in api.sent))
+        bot2, api2, conn2, broker2, _ = make_bot(env="demo")
+        broker2.client.unreachable = True
+        bot2.run_verify()
+        self.assertFalse(bot2.halted())
+        self.assertTrue(any("API CONNECTION LOST" in m for m in api2.sent))
+
+    def test_stop_command_wording(self):
+        bot, api, *_ = make_bot()
+        send(bot, "/stop")
+        self.assertIn("EMERGENCY STOP ACTIVATED", api.sent[-1])
+
+    def test_new_order_id_columns_exist_and_are_filled(self):
+        conn = connect(":memory:")
+        b = DemoBroker(conn, "t", FakeDemoClient(), sleep=lambda x: None)
+        sig = Signal("BTC/USDT", "1h", 80, 100.0, 97.0, 106.0, 2.0, "t", "r", True)
+        tid = b.open_position(sig, 10.0)
+        b.close_trade(tid, 100.0, "manual")
+        row = conn.execute("SELECT entry_order_id, exit_order_id FROM trades").fetchone()
+        self.assertTrue(row[0] and row[1] and row[0] != row[1])
 
 
 class BackupTests(unittest.TestCase):

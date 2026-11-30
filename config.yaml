@@ -18,8 +18,10 @@ strategy:
 
 risk:
   risk_per_trade_pct: 0.5
-  maximum_open_trades: 2
-  daily_loss_limit_pct: 1.5
+  maximum_open_trades: 4
+  max_open_risk_pct: 2.0       # all open stops combined may lose at most this much
+  daily_loss_limit_pct: 2.0
+  leverage: 1                  # spot only: no borrowing, must stay 1
 
 watchlist:
   - BTC/USDT

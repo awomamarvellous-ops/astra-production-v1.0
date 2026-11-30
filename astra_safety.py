@@ -19,6 +19,10 @@ def validate_safety(s):
         raise ConfigError("min_risk_reward must be >= 1.0.")
     if not (0 < s.risk.risk_per_trade_pct <= 2.0):
         raise ConfigError("risk_per_trade_pct must be between 0 and 2.")
+    if s.risk.leverage != 1:
+        raise ConfigError("leverage must be 1 (spot trading only, no borrowing).")
+    if s.risk.max_open_risk_pct < s.risk.risk_per_trade_pct:
+        raise ConfigError("max_open_risk_pct must be at least risk_per_trade_pct.")
     if s.risk.maximum_open_trades < 1:
         raise ConfigError("maximum_open_trades must be at least 1.")
 

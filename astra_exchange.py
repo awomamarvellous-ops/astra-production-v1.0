@@ -78,6 +78,24 @@ class DemoClient:
                 return max(float(c.get("walletBalance") or 0) - float(c.get("locked") or 0), 0.0)
         return 0.0
 
+    def api_key_info(self):
+        return self._request("GET", "/v5/user/query-api")
+
+    def wallet_balances(self):
+        return {c["coin"]: float(c.get("walletBalance") or 0) for c in self._wallet().get("coin", [])}
+
+    def open_orders(self, symbol):
+        res = self._request("GET", "/v5/order/realtime", {"category": "spot", "symbol": to_bybit_symbol(symbol), "limit": 50})
+        return [{"orderId": o.get("orderId"), "link": o.get("orderLinkId", ""), "side": o.get("side"),
+                 "status": o.get("orderStatus")} for o in res.get("list", [])]
+
+    def recent_executions(self, symbol, hours=24):
+        start = int((time.time() - hours * 3600) * 1000)
+        res = self._request("GET", "/v5/execution/list", {"category": "spot", "symbol": to_bybit_symbol(symbol),
+                                                          "startTime": start, "limit": 100})
+        return [{"orderId": e.get("orderId"), "link": e.get("orderLinkId", ""), "side": e.get("side"),
+                 "qty": float(e.get("execQty") or 0), "time": int(e.get("execTime") or 0)} for e in res.get("list", [])]
+
     def apply_funds(self, coin, amount):
         return self._request("POST", "/v5/account/demo-apply-money",
                              body={"adjustType": 0, "utaDemoApplyMoney": [{"coin": coin, "amountStr": str(amount)}]})

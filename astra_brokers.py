@@ -35,18 +35,18 @@ class BrokerBase:
         self.version = strategy_version
         self.last_error = ""
 
-    def _insert_trade(self, signal, signal_id, qty, entry_price, fee):
+    def _insert_trade(self, signal, signal_id, qty, entry_price, fee, order_id=None):
         cur = self.conn.execute(
             "INSERT INTO trades(signal_id, symbol, environment, strategy_version, strategy, side, qty, "
-            "entry_price, stop_loss, take_profit, expected_entry, fees, slippage) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "entry_price, stop_loss, take_profit, expected_entry, fees, slippage, entry_order_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (signal_id, signal.symbol, self.environment, self.version,
              getattr(signal, "strategy", "trend_momentum"), "buy", qty, entry_price,
-             signal.stop_loss, signal.take_profit, signal.entry, fee, (entry_price - signal.entry) * qty))
+             signal.stop_loss, signal.take_profit, signal.entry, fee, (entry_price - signal.entry) * qty, order_id))
         self.conn.commit()
         return cur.lastrowid
 
-    def _finalize_close(self, t, fill, fee_close, reason, proceeds=None):
+    def _finalize_close(self, t, fill, fee_close, reason, proceeds=None, order_id=None):
         qty = t["qty"]
         proceeds = fill * qty if proceeds is None else proceeds
         total_fees = t["fees"] + fee_close
@@ -55,7 +55,8 @@ class BrokerBase:
         r_mult = pnl / risk_amount if risk_amount > 0 else 0.0
         self.conn.execute(
             "UPDATE trades SET exit_price=?, closed_at=datetime('now'), exit_reason=?, fees=?, pnl=?, "
-            "r_multiple=?, status='closed' WHERE id=?", (fill, reason, total_fees, pnl, r_mult, t["id"]))
+            "r_multiple=?, status='closed', exit_order_id=? WHERE id=?",
+            (fill, reason, total_fees, pnl, r_mult, order_id, t["id"]))
         self.conn.commit()
         return pnl
 
@@ -129,10 +130,11 @@ class DemoBroker(BrokerBase):
     environment = "exchange_demo"
     label = "Bybit demo account"
 
-    def __init__(self, conn, strategy_version, client, sleep=time.sleep):
+    def __init__(self, conn, strategy_version, client, sleep=time.sleep, guard=None):
         super().__init__(conn, strategy_version)
         self.client = client
         self.sleep = sleep
+        self.guard = guard
         if get_state(conn, "demo_start_equity") is None:
             try:
                 set_state(conn, "demo_start_equity", repr(client.total_equity()))
@@ -140,13 +142,18 @@ class DemoBroker(BrokerBase):
                 log.warning("Could not read starting demo equity yet: %s", exc)
 
     def start_equity(self):
+        """Balance the demo account started with. An empty account (0) is not a usable baseline,
+        so the first time funds are present, that balance becomes the baseline."""
         value = get_state(self.conn, "demo_start_equity")
-        if value is None:
+        if value is None or float(value) <= 0:
             try:
-                value = repr(self.client.total_equity())
-                set_state(self.conn, "demo_start_equity", value)
+                current = self.client.total_equity()
             except ExchangeError:
-                return START_CASH
+                return float(value) if value is not None and float(value) > 0 else START_CASH
+            if current > 0:
+                set_state(self.conn, "demo_start_equity", repr(current))
+                return current
+            return START_CASH
         return float(value)
 
     def cash(self):
@@ -162,7 +169,7 @@ class DemoBroker(BrokerBase):
             return total
 
     def _place_and_confirm(self, symbol, side, qty_str):
-        """Place a market order and wait for its fills. Returns the list of executions."""
+        """Place a market order and wait for its fills. Returns (order_id, executions)."""
         link = new_link_id()
         try:
             order_id = self.client.market_order(symbol, side, qty_str, link)
@@ -181,19 +188,24 @@ class DemoBroker(BrokerBase):
             except ExchangeError:
                 execs = []
             if execs:
-                return execs
+                return order_id, execs
             self.sleep(0.8)
         raise FillUncertain("order %s placed but no fill was confirmed" % order_id)
 
     def open_position(self, signal, qty, signal_id=None):
         base, quote = signal.symbol.split("/")
+        if self.guard is not None:
+            ok, why = self.guard.can_open()
+            if not ok:
+                self.last_error = why
+                return None
         try:
             rules = self.client.instrument_rules(signal.symbol)
             q = floor_to_step(qty, rules["step"])
             if float(q) < rules["min_qty"] or float(q) * signal.entry < rules["min_amt"]:
                 self.last_error = "order below the exchange minimum size"
                 return None
-            execs = self._place_and_confirm(signal.symbol, "Buy", fmt_decimal(q))
+            order_id, execs = self._place_and_confirm(signal.symbol, "Buy", fmt_decimal(q))
         except FillUncertain:
             raise
         except ExchangeError as exc:
@@ -204,7 +216,7 @@ class DemoBroker(BrokerBase):
         fee_base = sum(e["fee"] for e in execs if e["fee_coin"] == base)
         fee_quote = sum(e["fee"] for e in execs if e["fee_coin"] != base)
         net_qty = got - fee_base
-        return self._insert_trade(signal, signal_id, net_qty, avg, fee_base * avg + fee_quote)
+        return self._insert_trade(signal, signal_id, net_qty, avg, fee_base * avg + fee_quote, order_id)
 
     def close_trade(self, trade_id, price, reason):
         t = self.conn.execute(
@@ -213,13 +225,17 @@ class DemoBroker(BrokerBase):
         if t is None:
             return None
         base, quote = t["symbol"].split("/")
+        if self.guard is not None:
+            ok, why = self.guard.can_close()
+            if not ok:
+                raise ExchangeError(why)
         rules = self.client.instrument_rules(t["symbol"])
         q = floor_to_step(t["qty"], rules["step"])
         if float(q) < rules["min_qty"]:
             raise ExchangeError("remaining %s amount is below the exchange minimum; close it in the Bybit app" % base)
-        execs = self._place_and_confirm(t["symbol"], "Sell", fmt_decimal(q))
+        order_id, execs = self._place_and_confirm(t["symbol"], "Sell", fmt_decimal(q))
         sold = sum(e["qty"] for e in execs)
         avg = sum(e["qty"] * e["price"] for e in execs) / sold
         fee = sum(e["fee"] for e in execs if e["fee_coin"] != base) + \
             sum(e["fee"] for e in execs if e["fee_coin"] == base) * avg
-        return self._finalize_close(t, avg, fee, reason, proceeds=sold * avg)
+        return self._finalize_close(t, avg, fee, reason, proceeds=sold * avg, order_id=order_id)

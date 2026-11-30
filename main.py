@@ -9,6 +9,7 @@ from astra_brokers import DemoBroker, SimBroker
 from astra_config import VERSION, ConfigError, load_env_file, load_settings
 from astra_db import connect
 from astra_exchange import DemoClient, ExchangeError
+from astra_guard import AccountGuard
 from astra_health import start_health_server, start_self_ping
 from astra_market import MultiSourceClient
 from astra_safety import validate_safety
@@ -18,13 +19,15 @@ log = logging.getLogger("astra")
 
 
 def build_broker(settings, conn):
+    """Returns (broker, note, guard). The guard exists only for the Bybit demo account."""
     if settings.exchange.environment == "exchange_demo":
         if settings.bybit_key and settings.bybit_secret:
-            return DemoBroker(conn, settings.strategy.version,
-                              DemoClient(settings.bybit_key, settings.bybit_secret)), ""
+            client = DemoClient(settings.bybit_key, settings.bybit_secret)
+            guard = AccountGuard(conn, client)
+            return DemoBroker(conn, settings.strategy.version, client, guard=guard), "", guard
         return SimBroker(conn, settings.strategy.version), \
-            "Bybit demo keys not set, so Astra is using its own simulation."
-    return SimBroker(conn, settings.strategy.version), ""
+            "Bybit demo keys not set, so Astra is using its own simulation.", None
+    return SimBroker(conn, settings.strategy.version), "", None
 
 
 def main():
@@ -62,8 +65,8 @@ def main():
     conn = connect(settings.db_path)
     backup.attach(conn)
 
-    broker, broker_note = build_broker(settings, conn)
-    bot = Bot(settings, conn, api, MultiSourceClient(), broker, backup)
+    broker, broker_note, guard = build_broker(settings, conn)
+    bot = Bot(settings, conn, api, MultiSourceClient(), broker, backup, guard)
     bot.say("ASTRA v%s is online - %s.\nDatabase: %s.%s\nSend /status or /help" % (
         VERSION, broker.label, restore_note, ("\n" + broker_note) if broker_note else ""))
     log.info("Astra is running.")

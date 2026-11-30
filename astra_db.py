@@ -38,7 +38,9 @@ CREATE TABLE IF NOT EXISTS trades (
     slippage REAL DEFAULT 0,
     pnl REAL,
     r_multiple REAL,
-    status TEXT NOT NULL DEFAULT 'open'
+    status TEXT NOT NULL DEFAULT 'open',
+    entry_order_id TEXT,
+    exit_order_id TEXT
 );
 CREATE TABLE IF NOT EXISTS equity_snapshots (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -62,10 +64,14 @@ def connect(db_path):
     if db_path != ":memory:":
         conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
-    for table in ("signals", "trades"):   # migrate databases created by earlier versions
-        cols = [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)]
-        if "strategy" not in cols:
-            conn.execute("ALTER TABLE %s ADD COLUMN strategy TEXT DEFAULT 'trend_momentum'" % table)
+    wanted = {"signals": [("strategy", "TEXT DEFAULT 'trend_momentum'")],
+              "trades": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("entry_order_id", "TEXT"),
+                         ("exit_order_id", "TEXT")]}
+    for table, columns in wanted.items():   # migrate databases created by earlier versions
+        have = [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)]
+        for col, decl in columns:
+            if col not in have:
+                conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, decl))
     conn.commit()
     return conn
 
