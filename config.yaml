@@ -26,6 +26,7 @@ risk:
   max_consecutive_losses: 3    # this many losses in a row pauses new trades...
   loss_pause_hours: 6          # ...for this long
   max_drawdown_pct: 10.0       # equity this far below its peak triggers the emergency stop
+  max_exposure_pct: 80.0       # all open positions together may use at most this share of equity (keeps cash free)
 
 watchlist:
   - BTC/USDT

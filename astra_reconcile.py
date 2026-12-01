@@ -1,6 +1,7 @@
 """Layer 6b: compares Astra's database with what Bybit actually holds.
 Spot trading has no 'positions' or 'trading stop' endpoints (those are for futures), so for spot
 the exchange-side truth is: wallet balances, open orders and the execution history."""
+import astra_ledger as led
 from astra_db import get_state
 from astra_exchange import ExchangeError
 from astra_risk import open_risk
@@ -39,25 +40,29 @@ def reconcile(conn, client, environment, symbols, prices):
             issues.append(Issue("CRITICAL", "database says %s %.6g is open but the Bybit wallet holds only %.6g"
                                 % (base, t["qty"], wallet.get(base, 0.0))))
 
-    for sym in symbols:
-        base = sym.split("/")[0]
-        extra = wallet.get(base, 0.0) - tracked.get(base, 0.0) * 1.02
-        value = extra * prices.get(sym, 0.0)
-        if value > 5.0:
-            issues.append(Issue("WARNING", "wallet holds %.6g %s (about $%.0f more than Astra's records of %.6g) - "
-                                           "bought or held outside Astra" % (wallet.get(base, 0.0), base, value, tracked.get(base, 0.0))))
+    # the ledger must explain every coin and every dollar in the wallet (owner-approved adjustments count as explained)
+    if led.has_opening(conn, environment):
+        for asset, d in sorted(led.unexplained(conn, environment, wallet).items()):
+            if d < 0 and asset in tracked:
+                continue          # a shortfall on an open trade is already reported above
+            issues.append(Issue("WARNING", "%s: wallet holds %.6g but Astra's ledger says %.6g (difference %+.6g). Not explained by "
+                                           "Astra's own trades. If it was your own trade or transfer, send /accept to record it."
+                                % (asset, wallet.get(asset, 0.0), led.balances(conn, environment).get(asset, 0.0), d)))
 
-    known_orders = set()
+    known_ids = set()
+    for r in conn.execute("SELECT exec_id, order_id FROM exchange_fills WHERE environment=?", (environment,)):
+        known_ids.update(x for x in (r["exec_id"], r["order_id"]) if x)
     for r in conn.execute("SELECT entry_order_id, exit_order_id FROM trades"):
-        known_orders.update(x for x in (r["entry_order_id"], r["exit_order_id"]) if x)
-    since = int(float(get_state(conn, "reconcile_since", "0") or 0))
+        known_ids.update(x for x in (r["entry_order_id"], r["exit_order_id"]) if x)
+    since = int(float(get_state(conn, "accounting_since_" + environment, get_state(conn, "reconcile_since", "0")) or 0))
     for sym in symbols:
         for o in client.open_orders(sym):
             issues.append(Issue("WARNING", "unexpected open %s order on %s (%s)" % (o["side"], sym, o["status"])))
         for e in client.recent_executions(sym):
             if e.get("time", 0) < since:
-                continue          # placed before order ids were recorded (older Astra version)
-            if e["link"].startswith("astra-") and e["orderId"] not in known_orders:
+                continue          # placed before fills were recorded (older Astra version)
+            ids = {x for x in (e.get("exec_id"), e["orderId"]) if x}
+            if e["link"].startswith("astra-") and not (ids & known_ids):
                 issues.append(Issue("CRITICAL", "Bybit shows an Astra %s order on %s that is not in the database"
                                     % (e["side"], sym)))
     checked = "%d open trades, wallet, open orders and 24h executions on %d coins; open risk $%.2f" % (

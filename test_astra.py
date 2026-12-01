@@ -17,7 +17,9 @@ from astra_db import connect, get_state, set_state
 import io
 import zipfile
 
+import astra_accounting
 import astra_charts
+import astra_ledger as led
 import astra_data
 import astra_features
 import astra_insights
@@ -25,7 +27,7 @@ from astra_exchange import BybitAPIError, ExchangeError
 from astra_guard import AccountGuard
 from astra_reconcile import reconcile
 from astra_stats import format_stats, strategy_stats, wilson
-from astra_risk import can_open, position_size
+from astra_risk import can_open, fit_size, position_size
 from astra_safety import is_owner, validate_safety
 from astra_strategies import STRATEGIES, Signal
 
@@ -116,7 +118,7 @@ class FakeDemoClient:
     def __init__(self, fail_fill=False, reject=False):
         self.orders, self.fail_fill, self.reject = [], fail_fill, reject
         self.price = 100.0
-        self.holdings = {}
+        self.holdings = {"USDT": 50000.0}
         self.history = []              # executions Bybit "remembers"
         self.extra_open_orders = []
         self.key = {"readOnly": 0, "uta": 1, "userID": 777001,
@@ -132,7 +134,7 @@ class FakeDemoClient:
         return dict(self.key)
 
     def wallet_balances(self):
-        return dict(self.holdings, USDT=50000.0)
+        return dict(self.holdings)
 
     def open_orders(self, symbol):
         return [o for o in self.extra_open_orders if o["symbol"] == symbol]
@@ -144,7 +146,7 @@ class FakeDemoClient:
         return 50000.0
 
     def coin_balance(self, coin):
-        return 50000.0
+        return max(self.holdings.get(coin, 0.0), 0.0)
 
     def instrument_rules(self, symbol):
         return {"step": "0.001", "min_qty": 0.001, "min_amt": 1.0}
@@ -167,12 +169,14 @@ class FakeDemoClient:
         q = float(qty)
         base = sym.split("/")[0]
         self.history.append({"orderId": order_id, "link": link, "side": side, "qty": q, "symbol": sym,
-                             "time": int(time.time() * 1000) + 1})
+                             "time": int(time.time() * 1000) + 1, "exec_id": order_id + "-x"})
         if side == "Buy":
             self.holdings[base] = self.holdings.get(base, 0.0) + q * 0.999
-            return [{"qty": q, "price": self.price, "fee": q * 0.001, "fee_coin": base}]
+            self.holdings["USDT"] = self.holdings.get("USDT", 0.0) - q * self.price
+            return [{"qty": q, "price": self.price, "fee": q * 0.001, "fee_coin": base, "exec_id": order_id + "-x", "time": 1}]
         self.holdings[base] = self.holdings.get(base, 0.0) - q
-        return [{"qty": q, "price": self.price, "fee": q * self.price * 0.001, "fee_coin": "USDT"}]
+        self.holdings["USDT"] = self.holdings.get("USDT", 0.0) + q * self.price * 0.999
+        return [{"qty": q, "price": self.price, "fee": q * self.price * 0.001, "fee_coin": "USDT", "exec_id": order_id + "-x", "time": 1}]
 
 
 def make_bot(env="sim", market=None, minimum_score=75, client=None):
@@ -780,7 +784,7 @@ class RegressionFromLiveRun(unittest.TestCase):
         bot.run_reconcile(auto=True)
         bot.run_reconcile(auto=True)
         self.assertEqual(sum("Reconciliation notice" in m for m in api.sent), 1)
-        self.assertTrue(any("bought or held outside Astra" in m for m in api.sent))
+        self.assertTrue(any("Not explained by Astra" in m for m in api.sent))
         self.assertFalse(bot.halted())
 
 
@@ -1060,6 +1064,266 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(len(api.sent), before + 1, cmd)
             self.assertTrue(api.sent[-1].strip(), cmd)
         self.assertTrue(bot.halted())                         # /kill is the emergency stop
+
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.conn = connect(":memory:")
+
+    def test_buy_and_sell_balance_with_fees_in_either_coin(self):
+        led.post_opening(self.conn, "e", {"USDT": (10000.0, 10000.0)})
+        led.post_buy(self.conn, "e", "DOGE/USDT", 100.0, 0.05, 0.1, 0.0, trade_id=1)       # fee taken in DOGE
+        led.post_sell(self.conn, "e", "DOGE/USDT", 99.9, 0.06, 0.0, 0.005994, trade_id=1)   # fee taken in USDT
+        n, bad = led.verify(self.conn, "e")
+        self.assertEqual((n, bad), (3, 0))
+        bal = led.balances(self.conn, "e")
+        self.assertAlmostEqual(bal["USDT"], 10000 - 5.0 + 99.9 * 0.06 - 0.005994, places=6)
+        self.assertNotIn("DOGE", bal)                      # fully sold, nothing left over
+
+    def test_database_refuses_to_edit_or_delete_ledger_rows(self):
+        led.post_deposit(self.conn, "e", "USDT", 100.0, 100.0)
+        with self.assertRaises(sqlite3.DatabaseError):
+            self.conn.execute("UPDATE ledger_entries SET qty = 999")
+        with self.assertRaises(sqlite3.DatabaseError):
+            self.conn.execute("DELETE FROM ledger_entries")
+        self.assertEqual(led.balances(self.conn, "e")["USDT"], 100.0)
+
+    def test_unbalanced_transaction_is_refused_and_writes_nothing(self):
+        with self.assertRaises(led.LedgerError):
+            led.post(self.conn, "e", "bad", [("USDT", 5.0, 5.0), ("DOGE", -1.0, -1.0)])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM ledger_entries").fetchone()[0], 0)
+
+    def test_unexplained_ignores_rounding_but_sees_real_differences(self):
+        led.post_opening(self.conn, "e", {"USDT": (1000.0, 1000.0), "BTC": (0.5, 30000.0)})
+        self.assertEqual(led.unexplained(self.conn, "e", {"USDT": 1000.0, "BTC": 0.5}), {})
+        self.assertEqual(led.unexplained(self.conn, "e", {"USDT": 1000.0000001, "BTC": 0.5}), {})
+        d = led.unexplained(self.conn, "e", {"USDT": 900.0, "BTC": 0.5, "DOGE": 40.0})
+        self.assertEqual(set(d), {"USDT", "DOGE"})
+        self.assertAlmostEqual(d["USDT"], -100.0)
+
+    def test_recent_transactions_newest_first(self):
+        led.post_deposit(self.conn, "e", "USDT", 1.0, 1.0, "first")
+        led.post_deposit(self.conn, "e", "USDT", 2.0, 2.0, "second")
+        txs = led.recent_transactions(self.conn, "e", 5)
+        self.assertEqual(txs[0][0]["note"], "second")
+
+
+class AccountingTests(unittest.TestCase):
+    def setUp(self):
+        self.bot, self.api, self.conn, self.broker, _ = make_bot(env="demo")
+        self.client = self.broker.client
+        self.assertTrue(self.bot.init_accounting())
+
+    def sig(self):
+        return Signal("BTC/USDT", "1h", 80, 100.0, 97.0, 106.0, 2.0, "t", "r", True, "", "pullback")
+
+    def test_opening_balance_comes_from_the_wallet(self):
+        self.assertEqual(led.balances(self.conn, "exchange_demo"), {"USDT": 50000.0})
+        self.assertEqual(led.verify(self.conn, "exchange_demo"), (1, 0))
+        self.assertTrue(self.bot.init_accounting())            # second call changes nothing
+        self.assertEqual(led.verify(self.conn, "exchange_demo"), (1, 0))
+
+    def test_a_full_trade_keeps_ledger_equal_to_the_exchange_wallet(self):
+        tid = self.broker.open_position(self.sig(), 10.0)
+        self.assertEqual(led.unexplained(self.conn, "exchange_demo", self.client.wallet_balances()), {})
+        self.client.price = 106.0
+        self.broker.close_trade(tid, 106.0, "take_profit")
+        self.assertEqual(led.unexplained(self.conn, "exchange_demo", self.client.wallet_balances()), {})
+        n, bad = led.verify(self.conn, "exchange_demo")
+        self.assertEqual((n, bad), (3, 0))
+        fills = self.conn.execute("SELECT exec_id, side FROM exchange_fills").fetchall()
+        self.assertEqual(sorted(f["side"] for f in fills), ["Buy", "Sell"])
+        self.assertEqual(len({f["exec_id"] for f in fills}), 2)
+
+    def test_recording_the_same_fills_twice_never_duplicates(self):
+        self.broker.open_position(self.sig(), 10.0)
+        execs = [{"qty": 1.0, "price": 100.0, "fee": 0.1, "fee_coin": "USDT", "exec_id": "ord1-x", "time": 1}]
+        for _ in range(3):
+            astra_accounting.record_fills(self.conn, "exchange_demo", "BTC/USDT", "Buy", "ord1", "", execs)
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM exchange_fills WHERE exec_id='ord1-x'").fetchone()[0], 1)
+
+    def test_testtrade_leaves_everything_reconciled(self):
+        send(self.bot, "/testtrade")
+        self.assertIn("TEST OK", self.api.sent[-1])
+        self.assertEqual(led.unexplained(self.conn, "exchange_demo", self.client.wallet_balances()), {})
+        issues = reconcile(self.conn, self.client, "exchange_demo", ["BTC/USDT"], {"BTC/USDT": 100.0})[0]
+        self.assertEqual(issues, [])
+
+    def test_outside_holdings_warn_and_accept_is_explicit_and_audited(self):
+        self.client.holdings["DOGE"] = 1000.0                  # bought by hand, outside Astra
+        issues = reconcile(self.conn, self.client, "exchange_demo", ["DOGE/USDT"], {"DOGE/USDT": 0.06})[0]
+        self.assertEqual([i.level for i in issues], ["WARNING"])
+        self.assertIn("/accept", issues[0].text)
+        send(self.bot, "/accept")                              # preview only
+        self.assertIn("DOGE", self.api.sent[-1])
+        self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM account_adjustments").fetchone()[0], 0)
+        self.assertIn("DOGE", led.unexplained(self.conn, "exchange_demo", self.client.wallet_balances()))
+        send(self.bot, "/accept confirm bought by hand in the Bybit app")
+        self.assertIn("1 audited adjustment", self.api.sent[-1])
+        adj = self.conn.execute("SELECT * FROM account_adjustments").fetchone()
+        self.assertEqual((adj["asset"], adj["reason"]), ("DOGE", "bought by hand in the Bybit app"))
+        self.assertEqual(led.unexplained(self.conn, "exchange_demo", self.client.wallet_balances()), {})
+        self.assertEqual(led.verify(self.conn, "exchange_demo")[1], 0)
+        send(self.bot, "/audit")
+        self.assertIn("bought by hand", self.api.sent[-1])
+        send(self.bot, "/accept")
+        self.assertIn("Nothing to accept", self.api.sent[-1])
+
+    def test_an_astra_fill_missing_from_the_database_is_critical_until_recorded(self):
+        self.client.history.append({"orderId": "orphan", "link": "astra-zz", "side": "Buy", "qty": 1.0, "symbol": "BTC/USDT",
+                                    "time": int(time.time() * 1000) + 50, "exec_id": "orphan-x"})
+        issues = reconcile(self.conn, self.client, "exchange_demo", ["BTC/USDT"], {"BTC/USDT": 100.0})[0]
+        self.assertTrue(any(i.level == "CRITICAL" and "not in the database" in i.text for i in issues))
+        astra_accounting.record_fills(self.conn, "exchange_demo", "BTC/USDT", "Buy", "orphan", "astra-zz",
+                                      [{"qty": 1.0, "price": 100.0, "exec_id": "orphan-x", "time": 1}])
+        issues = reconcile(self.conn, self.client, "exchange_demo", ["BTC/USDT"], {"BTC/USDT": 100.0})[0]
+        self.assertFalse(any(i.level == "CRITICAL" for i in issues))
+
+    def test_reconciliation_runs_are_kept_for_the_audit_trail(self):
+        self.bot.run_reconcile(auto=True)
+        self.assertGreaterEqual(self.conn.execute("SELECT COUNT(*) FROM reconciliation_runs").fetchone()[0], 1)
+        send(self.bot, "/audit")
+        self.assertIn("clean", self.api.sent[-1].lower())
+
+
+class EquityExplanation(unittest.TestCase):
+    def test_every_dollar_of_change_is_attributed(self):
+        conn = connect(":memory:")
+        led.post_opening(conn, "e", {"USDT": (10000.0, 10000.0), "DOGE": (1000.0, 50.0)})   # DOGE at $0.05 when ledger began
+        wallet = {"USDT": 10000.0, "DOGE": 1000.0}
+        b = astra_accounting.breakdown(conn, "e", wallet, {"DOGE": 0.06}, exchange_equity=10060.0, baseline=10050.0, deposits=0.0)
+        self.assertAlmostEqual(b["change"], 10.0)
+        self.assertAlmostEqual(b["untracked_move"], 10.0)         # coins Astra did not trade went up 10 cents each... x1000
+        self.assertAlmostEqual(b["realised"], 0.0)
+        self.assertAlmostEqual(b["unexplained"], 0.0, places=6)
+        self.assertEqual(b["rows"][0]["asset"], "USDT")
+
+    def test_open_fees_and_realised_pnl_are_not_double_counted(self):
+        conn = connect(":memory:")
+        conn.execute("INSERT INTO trades(symbol, environment, strategy_version, side, qty, entry_price, stop_loss, take_profit, status, fees) "
+                     "VALUES('BTC/USDT','e','t','buy',2,100,95,110,'open',0.4)")
+        conn.execute("INSERT INTO trades(symbol, environment, strategy_version, side, qty, entry_price, stop_loss, take_profit, status, fees, pnl, closed_at) "
+                     "VALUES('ETH/USDT','e','t','buy',1,50,45,60,'closed',0.2,9.0,datetime('now'))")
+        conn.commit()
+        wallet = {"USDT": 10000 - 200 + 9, "BTC": 2.0}
+        b = astra_accounting.breakdown(conn, "e", wallet, {"BTC": 104.0}, exchange_equity=9809 + 208, baseline=10000.0, deposits=0.0)
+        self.assertAlmostEqual(b["unrealised_gross"], 8.0)
+        self.assertAlmostEqual(b["unrealised"], 8.0 - 0.4)
+        self.assertAlmostEqual(b["realised"], 9.0)
+        self.assertAlmostEqual(b["change"], 17.0)
+        self.assertAlmostEqual(b["other"], 17.0 - 9.0 - 7.6)
+
+
+class CashAwareSizing(unittest.TestCase):
+    def setUp(self):
+        self.s = load_settings(env={})
+        self.conn = connect(":memory:")
+
+    def test_enough_cash_changes_nothing(self):
+        self.assertEqual(fit_size(self.conn, self.s, 10000, 10000, 100.0, 10.0, "simulation"), (10.0, ""))
+
+    def test_partial_cash_scales_the_trade_down(self):
+        qty, why = fit_size(self.conn, self.s, 10000, 700, 100.0, 10.0, "simulation")
+        self.assertAlmostEqual(qty, 700 * 0.99 / 100.0)
+        self.assertIn("sized down", why)
+
+    def test_too_little_cash_skips_instead_of_a_tiny_trade(self):
+        qty, why = fit_size(self.conn, self.s, 10000, 200, 100.0, 10.0, "simulation")
+        self.assertEqual(qty, 0.0)
+        self.assertIn("not enough", why)
+
+    def test_exposure_cap_leaves_cash_free(self):
+        self.conn.execute("INSERT INTO trades(symbol, environment, strategy_version, side, qty, entry_price, stop_loss, take_profit, status) "
+                          "VALUES('X/USDT','simulation','t','buy',75,100,90,120,'open')")
+        self.conn.commit()                                           # $7,500 already open; cap is 80% of $10,000
+        qty, why = fit_size(self.conn, self.s, 10000, 10000, 100.0, 10.0, "simulation")
+        self.assertAlmostEqual(qty, 5.0)
+        self.assertIn("exposure cap", why)
+
+    def test_low_free_usdt_skips_quietly_and_never_sends_an_order(self):
+        client = FakeDemoClient()
+        client.holdings["USDT"] = 300.0                                          # almost all of the account is tied up elsewhere
+        bot, api, conn, broker, _ = make_bot(env="demo", client=client)
+        bot.init_accounting()
+        set_state(conn, "watchlist", "BTC/USDT,ETH/USDT,SOL/USDT,XRP/USDT,ADA/USDT,DOGE/USDT")
+        send(bot, "/auto on")
+        bot.tick()
+        self.assertEqual(client.orders, [])                          # nothing reached the exchange
+        self.assertFalse(any(m.startswith("ORDER SUBMITTED") for m in api.sent))
+        self.assertLessEqual(sum(m.startswith("Skipped") for m in api.sent), 1)          # one notice, not one per coin
+        self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM signals WHERE reject_reason LIKE 'not enough%'").fetchone()[0], 2)
+        self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM risk_events WHERE kind='insufficient_cash'").fetchone()[0], 2)
+
+    def test_partial_cash_places_a_smaller_order_that_fits(self):
+        client = FakeDemoClient()
+        client.holdings["USDT"] = 15000.0
+        bot, api, conn, broker, _ = make_bot(env="demo", client=client)
+        bot.init_accounting()
+        send(bot, "/auto on")
+        bot.tick()
+        spent = sum(float(q) * client.price for side, q, *_ in client.orders if side == "Buy")
+        self.assertGreater(len(client.orders), 0)
+        self.assertLessEqual(spent, 15000.0 + 1e-6)
+
+    def test_an_exchange_balance_refusal_does_not_flood_the_chat(self):
+        bot, api, conn, broker, _ = make_bot(env="demo", client=FakeDemoClient(reject=True))
+        bot.init_accounting()
+        set_state(conn, "watchlist", "BTC/USDT,ETH/USDT,SOL/USDT,XRP/USDT")
+        send(bot, "/auto on")
+        bot.tick()
+        self.assertFalse(any(m.startswith("ORDER NOT PLACED") for m in api.sent))
+        self.assertLessEqual(sum(m.startswith("Skipped") for m in api.sent), 1)
+        self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM risk_events WHERE kind='insufficient_cash'").fetchone()[0], 1)
+
+
+class AccountingCommands(unittest.TestCase):
+    CMDS = ("/account", "/equity", "/balances", "/pnl", "/fees", "/ledger", "/audit", "/funnel", "/status")
+
+    def run_all(self, bot, api):
+        for cmd in self.CMDS:
+            before = len(api.sent)
+            send(bot, cmd)
+            self.assertEqual(len(api.sent), before + 1, cmd)
+            self.assertNotIn("went wrong", api.sent[-1], cmd)
+            self.assertTrue(api.sent[-1].strip(), cmd)
+
+    def test_all_accounting_commands_answer_in_simulation(self):
+        bot, api, conn, broker, _ = make_bot()
+        send(bot, "/auto on")
+        bot.tick()
+        self.run_all(bot, api)
+        send(bot, "/ledger")
+        self.assertIn("buy", api.sent[-1].lower())
+
+    def test_all_accounting_commands_answer_in_demo_mode(self):
+        client = FakeDemoClient()
+        client.holdings["DOGE"] = 500.0
+        bot, api, conn, broker, _ = make_bot(env="demo", client=client)
+        bot.init_accounting()
+        send(bot, "/auto on")
+        bot.tick()
+        self.run_all(bot, api)
+
+    def test_fee_report_matches_the_trades(self):
+        bot, api, conn, broker, _ = make_bot()
+        sig = Signal("X/USDT", "1h", 80, 100.0, 97.0, 106.0, 2.0, "t", "r", True, "", "breakout")
+        broker.open_position(sig, 10)
+        broker.check_exits("X/USDT", {"low": 99, "high": 107})
+        total = conn.execute("SELECT SUM(fees) FROM trades WHERE status='closed'").fetchone()[0]
+        send(bot, "/fees")
+        self.assertIn("%.2f" % total, api.sent[-1])
+        ledger_fees = conn.execute("SELECT SUM(usd_value) FROM ledger_entries WHERE asset='FEES' AND environment='simulation'").fetchone()[0]
+        self.assertAlmostEqual(ledger_fees, total, places=6)               # ledger and trades agree to the cent
+
+    def test_simulation_ledger_always_matches_the_simulated_cash(self):
+        bot, api, conn, broker, _ = make_bot()
+        send(bot, "/auto on")
+        for _ in range(3):
+            bot.last_scan = 0
+            bot.tick()
+        bal = led.balances(conn, "simulation")
+        self.assertAlmostEqual(bal["USDT"], broker.cash(), places=4)
+        self.assertEqual(led.verify(conn, "simulation")[1], 0)
 
 
 class BackupTests(unittest.TestCase):

@@ -5,7 +5,9 @@ import time
 import traceback
 from datetime import datetime, timezone
 
+import astra_accounting
 import astra_charts
+import astra_ledger as led
 from astra_brokers import FillUncertain
 from astra_config import VERSION
 from astra_data import record_decision, record_model_version, record_portfolio, record_risk_event, resolve_outcomes
@@ -16,7 +18,7 @@ from astra_features import compute_features
 from astra_health import STARTED
 from astra_insights import insights_report, regime_report, rejection_report, resolved_count
 from astra_reconcile import reconcile
-from astra_risk import can_open, open_risk, position_size
+from astra_risk import can_open, fit_size, open_exposure, open_risk, position_size
 from astra_safety import is_owner
 from astra_stats import format_stats, strategy_stats
 from astra_strategies import STRATEGIES, Signal
@@ -44,6 +46,7 @@ HELP = (
     "/health /models /verify /reconcile /confirmaccount\n"
     "/auto on|off  /mode  /watchlist  /watch add SOL\n"
     "/strategy off breakout  /close SOL\n"
+    "/account /equity /balances /pnl /fees /ledger /audit /funnel /accept\n"
     "/backup  /testtrade  /fund 10000\n"
     "/stop (or /kill) - emergency stop   /resume"
 )
@@ -76,6 +79,7 @@ class Bot:
         self.conn_alerted = False
         self.last_outcomes = 0.0
         self._btc = None
+        self._limited = {}
         record_model_version(conn, settings)
         if get_state(conn, "mode") is None:
             set_state(conn, "mode", settings.trading.mode)
@@ -83,6 +87,9 @@ class Bot:
             set_state(conn, "watchlist", ",".join(settings.watchlist))
         if get_state(conn, "reconcile_since") is None:
             set_state(conn, "reconcile_since", int(time.time() * 1000))
+        if guard is not None and hasattr(broker, "require_accounting"):
+            broker.require_accounting = True
+        self.init_accounting()
 
     # ---------- helpers ----------
     def mode(self):
@@ -130,6 +137,40 @@ class Bot:
         closes = [c["close"] for c in candles]
         self._btc = (key, closes)
         return closes
+
+    def say_limited(self, key, text, every=3600):
+        """Sends a repetitive notice at most once per hour (the facts are still recorded every time)."""
+        if time.time() - self._limited.get(key, 0) >= every:
+            self._limited[key] = time.time()
+            self.say(text)
+
+    def asset_prices(self, assets):
+        prices = {}
+        for a in assets:
+            if a in led.STABLES or a in prices:
+                continue
+            try:
+                prices[a] = self.market.get_price(a + "/USDT")
+            except ExchangeError:
+                pass
+        return prices
+
+    def wallet_view(self):
+        """(wallet quantities, USD price per asset) for whichever account is active."""
+        wallet = self.broker.client.wallet_balances() if self.guard is not None else led.balances(self.conn, self.env)
+        return wallet, self.asset_prices([a for a, q in wallet.items() if q > 1e-12])
+
+    def init_accounting(self):
+        """The ledger starts from what the account actually holds. Until then, no orders go to the exchange."""
+        if self.guard is None or led.has_opening(self.conn, self.env):
+            return True
+        try:
+            wallet, prices = self.wallet_view()
+            astra_accounting.ensure_opening(self.conn, self.env, wallet, prices)
+            return True
+        except ExchangeError as exc:
+            log.warning("accounting not ready yet: %s", exc)
+            return False
 
     def notify_once(self, key, text):
         if get_state(self.conn, "notified_" + key) == "1":
@@ -214,7 +255,8 @@ class Bot:
         trades = self.broker.open_trades()
         prices = self.live_prices([t["symbol"] for t in trades])
         eq = self.broker.equity(prices)
-        unreal = sum((prices.get(t["symbol"], t["entry_price"]) - t["entry_price"]) * t["qty"] for t in trades)
+        unreal = sum((prices.get(t["symbol"], t["entry_price"]) - t["entry_price"]) * t["qty"] for t in trades) \
+            - sum(t["fees"] for t in trades)
         closed = self.conn.execute(
             "SELECT COALESCE(SUM(pnl),0) AS p, COALESCE(SUM(fees),0) AS f FROM trades "
             "WHERE status='closed' AND environment=?", (self.env,)).fetchone()
@@ -277,6 +319,9 @@ class Bot:
             "/close": self.cmd_close, "/report": self.cmd_report,
             "/strategies": self.cmd_strategies, "/strategy": self.cmd_strategy,
             "/risk": self.cmd_risk, "/verify": self.cmd_verify, "/reconcile": self.cmd_reconcile,
+            "/account": self.cmd_account, "/equity": self.cmd_equity, "/balances": self.cmd_balances, "/pnl": self.cmd_pnl,
+            "/fees": self.cmd_fees, "/ledger": self.cmd_ledger, "/audit": self.cmd_audit, "/accept": self.cmd_accept,
+            "/funnel": self.cmd_funnel,
             "/confirmaccount": self.cmd_confirmaccount,
             "/backup": self.cmd_backup, "/fund": self.cmd_fund, "/testtrade": self.cmd_testtrade,
             "/stop": self.cmd_stop, "/resume": self.cmd_resume,
@@ -300,9 +345,9 @@ class Bot:
                  "💰 Equity  $%.2f" % s["equity"],
                  "📈 Change  %s (%+.2f%%)" % (_money(s["change"]), pct),
                  "   ├ Realised (closed, after fees)  %s" % _money(s["realised"]),
-                 "   ├ Unrealised (open trades)  %s" % _money(s["unrealised"])]
+                 "   ├ Unrealised (open trades, after entry fees)  %s" % _money(s["unrealised"])]
         if abs(s["other"]) >= 0.5:
-            lines.append("   ├ Valuation of held balances  %s" % _money(s["other"]))
+            lines.append("   ├ Other, not from Astra's trades (see /equity)  %s" % _money(s["other"]))
         lines += ["   └ Fees paid  $%.2f" % s["fees"],
                   "🏁 Started with $%.2f%s" % (s["baseline"], (" (+$%.2f added later)" % s["deposits"]) if s["deposits"] else ""),
                   "🛡 Open risk  %s %.2f%% of %.1f%% max" % (bar(risk_pct / self.s.risk.max_open_risk_pct * 100), risk_pct,
@@ -432,7 +477,9 @@ class Bot:
         views = {"status": self.cmd_status, "positions": self.cmd_positions, "signals": self.cmd_signals, "risk": self.cmd_risk,
                  "strategies": self.cmd_strategies, "regime": self.cmd_regime, "insights": self.cmd_insights,
                  "rejected": self.cmd_rejected, "health": self.cmd_health, "verify": self.cmd_verify,
-                 "reconcile": self.cmd_reconcile, "drawdown": self.cmd_drawdown, "backup": self.cmd_backup}
+                 "reconcile": self.cmd_reconcile, "drawdown": self.cmd_drawdown, "backup": self.cmd_backup,
+                 "account": self.cmd_account, "equity": self.cmd_equity, "balances": self.cmd_balances, "pnl": self.cmd_pnl,
+                 "fees": self.cmd_fees, "audit": self.cmd_audit, "funnel": self.cmd_funnel}
         if view == "menu":
             return self.send_menu(message_id)
         if view in views:
@@ -620,6 +667,179 @@ class Bot:
                 "Now open Bybit > Demo Trading > Orders to see both orders. Kept out of /report.") % (
             sym, t["entry_price"], t["exit_price"], _money(pnl), t["fees"])
 
+    # ---------- accounting ----------
+    def _books(self):
+        wallet, prices = self.wallet_view()
+        sym_prices = {t["symbol"]: prices[t["symbol"].split("/")[0]] for t in self.broker.open_trades()
+                      if t["symbol"].split("/")[0] in prices}
+        exchange_equity = self.broker.equity(sym_prices)
+        deposits = float(get_state(self.conn, "demo_deposits", "0") or 0)
+        return astra_accounting.breakdown(self.conn, self.env, wallet, prices, exchange_equity,
+                                          self.broker.start_equity(), deposits), wallet
+
+    def cmd_equity(self, a):
+        b, _ = self._books()
+        warn = "  ⚠ check this" if abs(b["unexplained"]) > 1.0 else ""
+        lines = ["📒 Equity breakdown (%s)" % self.broker.label, "━━━━━━━━━━━━━━━━━━",
+                 "Started with  $%.2f%s" % (b["baseline"], (" (+$%.2f added later)" % b["deposits"]) if b["deposits"] else ""),
+                 "Realised (closed trades, after fees)  %s" % _money(b["realised"]),
+                 "Unrealised (open trades, after entry fees)  %s" % _money(b["unrealised"]),
+                 "Other changes  %s" % _money(b["other"]),
+                 "   ├ Bybit's valuation vs Astra's price list  %s" % _money(b["price_source"]),
+                 "   ├ Price moves on coins Astra is not trading (approx.)  %s" % _money(b["untracked_move"]),
+                 "   └ Still unexplained  %s%s" % (_money(b["unexplained"]), warn),
+                 "Equity now (Bybit)  $%.2f" % b["exchange_equity"],
+                 "Rebuilt from balances x prices  $%.2f" % b["reconstructed"]]
+        if b["missing_prices"]:
+            lines.append("No price found for: %s (left out of the rebuilt figure)" % ", ".join(b["missing_prices"]))
+        return "\n".join(lines)
+
+    def cmd_balances(self, a):
+        b, wallet = self._books()
+        ledger = led.balances(self.conn, self.env)
+        lines = ["💼 Balances (%s)" % self.broker.label, "━━━━━━━━━━━━━━━━━━"]
+        for r in b["rows"][:12]:
+            l = ledger.get(r["asset"], 0.0)
+            ok = abs(r["qty"] - l) <= max(1e-9, 1e-5 * max(abs(r["qty"]), abs(l)))
+            price = ("$%.6g" % r["price"]) if r["price"] is not None else "no price"
+            value = ("$%.2f" % r["value"]) if r["value"] is not None else "?"
+            lines.append("%s  %.6g x %s = %s%s" % (r["asset"], r["qty"], price, value, "" if ok else "  ⚠ ledger says %.6g" % l))
+            if r["tracked"]:
+                lines.append("   └ %.6g of it belongs to open Astra trades" % r["tracked"])
+        if len(b["rows"]) > 12:
+            lines.append("...and %d smaller balances" % (len(b["rows"]) - 12))
+        lines.append("Total (balances x prices)  $%.2f | Bybit equity $%.2f" % (b["reconstructed"], b["exchange_equity"]))
+        return "\n".join(lines)
+
+    def cmd_pnl(self, a):
+        trades = self.broker.open_trades()
+        prices = self.asset_prices([t["symbol"].split("/")[0] for t in trades])
+        base = self.broker.start_equity()
+        lines = ["🧾 Profit and loss (%s)" % self.broker.label, "━━━━━━━━━━━━━━━━━━", "Realised, closed trades (after fees):"]
+        total = 0.0
+        for name in STRATEGIES:
+            s = strategy_stats(self.conn, self.env, name, base)
+            total += s["net"]
+            lines.append("  %s: %d trades, %s" % (name, s["n"], _money(s["net"])))
+        lines.append("  Total realised  %s" % _money(total))
+        lines.append("Unrealised, open trades:")
+        un = 0.0
+        for t in trades:
+            p = prices.get(t["symbol"].split("/")[0], t["entry_price"])
+            net = (p - t["entry_price"]) * t["qty"] - t["fees"]
+            un += net
+            lines.append("  %s [%s]: %s (entry fee $%.2f included)" % (t["symbol"], t["strategy"], _money(net), t["fees"]))
+        if not trades:
+            lines.append("  none")
+        lines.append("  Total unrealised  %s" % _money(un))
+        return "\n".join(lines)
+
+    def cmd_fees(self, a):
+        rows = self.conn.execute(
+            "SELECT COALESCE(strategy,'trend_momentum') AS s, COUNT(*) AS n, COALESCE(SUM(fees),0) AS f, "
+            "COALESCE(SUM(CASE WHEN pnl>0 THEN pnl ELSE 0 END),0) AS gw FROM trades WHERE environment=? GROUP BY s", (self.env,)).fetchall()
+        total = sum(r["f"] for r in rows)
+        n = sum(r["n"] for r in rows)
+        gross_win = sum(r["gw"] for r in rows)
+        ledger_fees = self.conn.execute("SELECT COALESCE(SUM(usd_value),0) FROM ledger_entries WHERE environment=? AND asset='FEES'",
+                                        (self.env,)).fetchone()[0]
+        lines = ["💸 Fees (%s)" % self.broker.label, "━━━━━━━━━━━━━━━━━━",
+                 "Total paid on %d trades: $%.2f (about $%.2f per trade)" % (n, total, total / n if n else 0.0)]
+        if gross_win > 0:
+            lines.append("That is %.0f%% of the gross profit from winning trades." % (total / gross_win * 100))
+        for r in rows:
+            lines.append("  %s: %d trades, $%.2f" % (r["s"], r["n"], r["f"]))
+        lines.append("Ledger fees since it began: $%.2f" % ledger_fees)
+        return "\n".join(lines)
+
+    def cmd_ledger(self, a):
+        n = int(a[0]) if a and a[0].isdigit() else 8
+        txs = led.recent_transactions(self.conn, self.env, min(n, 20))
+        if not txs:
+            return "The ledger is empty."
+        out = ["📚 Ledger - latest transactions (%s)" % self.broker.label]
+        for rows in txs:
+            moves = ", ".join("%s %+.6g" % (r["asset"], r["qty"]) for r in rows if r["asset"] not in led.PSEUDO and r["qty"])
+            fee = sum(r["usd_value"] for r in rows if r["asset"] == "FEES")
+            out.append("%s %s %s: %s%s" % (rows[0]["ts"][5:16], rows[0]["event"].upper(), rows[0]["note"] or "", moves,
+                                           (" | fee $%.4f" % fee) if fee else ""))
+        return "\n".join(out)
+
+    def cmd_audit(self, a):
+        n, bad = led.verify(self.conn, self.env)
+        fills = self.conn.execute("SELECT COUNT(*) FROM exchange_fills WHERE environment=?", (self.env,)).fetchone()[0]
+        lines = ["🔍 Audit trail (%s)" % self.broker.label, "━━━━━━━━━━━━━━━━━━",
+                 "Ledger: %d transactions, %d unbalanced %s" % (n, bad, "✅" if bad == 0 else "⛔"),
+                 "Fills stored: %d (each exchange execution is stored once)" % fills, "Latest reconciliations:"]
+        runs = self.conn.execute("SELECT * FROM reconciliation_runs WHERE environment=? ORDER BY id DESC LIMIT 5", (self.env,)).fetchall()
+        for r in runs:
+            lines.append("  %s %s (%d critical, %d warnings)" % (r["ts"][5:16], r["status"].upper(), r["critical"], r["warnings"]))
+        if not runs:
+            lines.append("  none yet")
+        lines.append("Accepted adjustments:")
+        adj = self.conn.execute("SELECT * FROM account_adjustments WHERE environment=? ORDER BY id DESC LIMIT 5", (self.env,)).fetchall()
+        for r in adj:
+            lines.append("  %s %s %+.6g (~$%.2f): %s" % (r["ts"][5:16], r["asset"], r["qty"], r["usd_value"], r["reason"]))
+        if not adj:
+            lines.append("  none")
+        return "\n".join(lines)
+
+    def cmd_accept(self, a):
+        if self.guard is None:
+            return "Simulation mode: the ledger is Astra's own, so there is nothing to accept."
+        wallet, prices = self.wallet_view()
+        diffs = led.unexplained(self.conn, self.env, wallet)
+        if not diffs:
+            return "Nothing to accept: the ledger already matches the wallet."
+        if not a or a[0].lower() != "confirm":
+            lines = ["The wallet and the ledger disagree on:"]
+            for asset, d in sorted(diffs.items()):
+                p = astra_accounting.price_of(asset, prices)
+                lines.append("  %s %+.6g%s" % (asset, d, (" (about $%.2f)" % (d * p)) if p else ""))
+            lines.append("If these were your own trades or transfers, send /accept confirm and a short reason. "
+                         "Astra never changes its records by itself.")
+            return "\n".join(lines)
+        reason = " ".join(a[1:]) or "accepted by owner"
+        last = self.conn.execute("SELECT MAX(id) FROM reconciliation_runs").fetchone()[0]
+        for asset, d in sorted(diffs.items()):
+            p = astra_accounting.price_of(asset, prices)
+            usd = d * p if p else 0.0
+            tx = led.post_adjustment(self.conn, self.env, asset, d, usd, reason)
+            self.conn.execute("INSERT INTO account_adjustments(environment, asset, qty, usd_value, reason, tx_id, run_id) VALUES(?,?,?,?,?,?,?)",
+                              (self.env, asset, d, usd, reason, tx, last))
+            self.risk_event("adjustment_accepted", "%s %+.6g (%s)" % (asset, d, reason))
+        self.conn.commit()
+        return "Recorded %d audited adjustment(s): %s. They appear in /audit." % (len(diffs), reason)
+
+    def cmd_funnel(self, a):
+        q = lambda sql, *args: self.conn.execute(sql, args).fetchone()[0]
+        return ("🧮 From decisions to trades\n━━━━━━━━━━━━━━━━━━\n"
+                "Market decisions (one per coin per hour): %d\n"
+                "   judged later with a hypothetical outcome: %d, still waiting: %d\n"
+                "Strategy verdicts on those decisions: %d (rejected %d, executed %d, pending %d)\n"
+                "Real trades (%s): %d (open %d, closed %d)\n"
+                "Judged decisions are hypothetical and are NOT trades.") % (
+            q("SELECT COUNT(*) FROM decision_points"), q("SELECT COUNT(*) FROM signal_outcomes WHERE status='resolved'"),
+            q("SELECT COUNT(*) FROM signal_outcomes WHERE status='pending'"), q("SELECT COUNT(*) FROM signals"),
+            q("SELECT COUNT(*) FROM signals WHERE status IN ('rejected','expired')"), q("SELECT COUNT(*) FROM signals WHERE status='executed'"),
+            q("SELECT COUNT(*) FROM signals WHERE status='pending'"), self.broker.label,
+            q("SELECT COUNT(*) FROM trades WHERE environment=?", self.env), q("SELECT COUNT(*) FROM trades WHERE environment=? AND status='open'", self.env),
+            q("SELECT COUNT(*) FROM trades WHERE environment=? AND status='closed'", self.env))
+
+    def cmd_account(self, a):
+        b, wallet = self._books()
+        n, bad = led.verify(self.conn, self.env)
+        run = self.conn.execute("SELECT * FROM reconciliation_runs WHERE environment=? ORDER BY id DESC LIMIT 1", (self.env,)).fetchone()
+        diffs = led.unexplained(self.conn, self.env, wallet) if led.has_opening(self.conn, self.env) else {}
+        return ("💼 Account summary (%s)\n━━━━━━━━━━━━━━━━━━\n"
+                "Equity $%.2f | started $%.2f | change %s\n"
+                "Assets held: %d | open trades: %d\n"
+                "Ledger: %d transactions, %d unbalanced %s\n"
+                "Wallet vs ledger: %s\nLast reconciliation: %s\nStill unexplained in equity: %s") % (
+            self.broker.label, b["exchange_equity"], b["baseline"], _money(b["change"]), len(b["rows"]), len(self.broker.open_trades()),
+            n, bad, "✅" if bad == 0 else "⛔", "all explained ✅" if not diffs else "%d difference(s), see /accept" % len(diffs),
+            ("%s (%s)" % (run["status"], run["ts"][5:16])) if run else "none yet", _money(b["unexplained"]))
+
     def cmd_strategies(self, a):
         base = self.broker.start_equity()
         out = []
@@ -675,6 +895,10 @@ class Bot:
             elif self.last_issue_sig:
                 self.say("Reconciliation is clean again. Send /resume if trading is still stopped.")
         self.last_issue_sig = sig
+        self.conn.execute("INSERT INTO reconciliation_runs(environment, status, critical, warnings, summary, issues) VALUES(?,?,?,?,?,?)",
+                          (self.env, "critical" if crit else "warnings" if warn else "clean", len(crit), len(warn), checked,
+                           "\n".join(crit + warn)))
+        self.conn.commit()
         if not issues:
             return "Reconciliation CLEAN. Checked %s." % checked
         return "Reconciliation found %d issue(s):\n- %s\nChecked %s." % (
@@ -718,6 +942,17 @@ class Bot:
     def execute(self, sid, sig):
         eq = self.equity()
         qty = position_size(eq, sig.entry, sig.stop_loss, self.s.risk.risk_per_trade_pct)
+        try:
+            free = self.broker.cash()
+        except ExchangeError as exc:
+            self.set_signal_status(sid, "rejected", "could not read free cash")
+            return self.say_limited("cashread", "Skipped %s: could not read the free balance (%s)." % (sig.symbol, exc))
+        qty, fit = fit_size(self.conn, self.s, eq, free, sig.entry, qty, self.env)
+        if qty <= 0:
+            self.set_signal_status(sid, "rejected", fit)
+            self.risk_event("insufficient_cash", fit, sig.symbol)
+            return self.say_limited("nocash", "Skipped %s: %s. Further cash-related skips are recorded but not repeated for the "
+                                              "next hour." % (sig.symbol, fit))
         ok, why = can_open(self.conn, self.s, eq, sig.symbol, self.env, new_risk=qty * (sig.entry - sig.stop_loss))
         if not ok:
             self.set_signal_status(sid, "rejected", why)
@@ -725,16 +960,20 @@ class Bot:
             if "daily loss" in why:
                 self.check_daily_limit(eq)
             return self.say("Skipped %s: %s." % (sig.symbol, why))
-        self.say("ORDER SUBMITTED: BUY about %.6g %s at market [%s] (%s)" % (
-            qty, sig.symbol.split("/")[0], sig.strategy, self.broker.label))
+        self.say("ORDER SUBMITTED: BUY about %.6g %s at market [%s] (%s)%s" % (
+            qty, sig.symbol.split("/")[0], sig.strategy, self.broker.label, (" - " + fit) if fit else ""))
         try:
             tid = self.broker.open_position(sig, qty, sid)
         except FillUncertain as exc:
             self.set_signal_status(sid, "rejected", "fill not confirmed")
             return self.alert_and_halt("%s %s" % (sig.symbol, exc))
         if tid is None:
-            reason = self.broker.last_error or "order not placed"
+            reason = (self.broker.last_error or "order not placed").rstrip(".")
             self.set_signal_status(sid, "rejected", reason)
+            if "nsufficient" in reason or "not enough cash" in reason:
+                self.risk_event("insufficient_cash", reason, sig.symbol)
+                return self.say_limited("nocash", "Skipped %s: the exchange says the free balance is too low (%s). Further cash-related "
+                                                  "skips are recorded but not repeated for the next hour." % (sig.symbol, reason))
             return self.say("ORDER NOT PLACED for %s: %s." % (sig.symbol, reason))
         self.set_signal_status(sid, "executed")
         t = self.conn.execute("SELECT * FROM trades WHERE id=?", (tid,)).fetchone()
@@ -763,6 +1002,8 @@ class Bot:
             except Exception:
                 log.error("scan failed:\n%s", traceback.format_exc())
         self.track_connection(failed)
+        if self.guard is not None and not led.has_opening(self.conn, self.env):
+            self.init_accounting()
         if not failed:
             try:
                 self.check_drawdown()
@@ -872,4 +1113,9 @@ class Bot:
         self.conn.commit()
         record_portfolio(self.conn, self.env, eq, len(trades), open_risk(self.conn, self.env), exposure,
                          self.realised_today(), dd)
+        try:
+            wallet, aprices = self.wallet_view()
+            astra_accounting.take_snapshot(self.conn, self.env, wallet, aprices)
+        except ExchangeError:
+            pass
         set_state(self.conn, "last_snapshot", str(time.time()))

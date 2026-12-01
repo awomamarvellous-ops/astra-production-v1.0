@@ -19,6 +19,27 @@ def open_risk(conn, environment):
     return max(row["r"], 0.0)
 
 
+def open_exposure(conn, environment):
+    """Money currently tied up in open positions (at their entry prices)."""
+    row = conn.execute("SELECT COALESCE(SUM(qty * entry_price), 0) AS e FROM trades "
+                       "WHERE status='open' AND environment=?", (environment,)).fetchone()
+    return row["e"]
+
+
+def fit_size(conn, settings, equity, free_cash, entry, qty, environment):
+    """Cut a position down to what cash and the exposure cap allow. Returns (qty, reason).
+    A position is never cut below half of its risk-based size: below that, it is skipped instead."""
+    room = equity * settings.risk.max_exposure_pct / 100.0 - open_exposure(conn, environment)
+    limit = max(0.0, min(room, free_cash * 0.99))
+    if qty * entry <= limit:
+        return qty, ""
+    scaled = limit / entry if entry > 0 else 0.0
+    why = "exposure cap" if room < free_cash * 0.99 else "free cash"
+    if scaled < qty * 0.5:
+        return 0.0, "not enough %s ($%.0f available, $%.0f needed)" % (why, limit, qty * entry)
+    return scaled, "sized down to fit %s" % why
+
+
 def can_open(conn, settings, equity, symbol, environment, new_risk=0.0):
     if get_state(conn, "halted", "0") == "1":
         return False, "emergency stop is active"

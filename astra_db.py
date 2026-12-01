@@ -100,6 +100,45 @@ CREATE TABLE IF NOT EXISTS model_versions (
 );
 """
 
+SCHEMA += """
+CREATE TABLE IF NOT EXISTS exchange_fills (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    recorded_at TEXT NOT NULL DEFAULT (datetime('now')),
+    environment TEXT NOT NULL, exec_id TEXT NOT NULL, order_id TEXT, link_id TEXT,
+    symbol TEXT NOT NULL, side TEXT NOT NULL, qty REAL NOT NULL, price REAL NOT NULL,
+    fee REAL DEFAULT 0, fee_coin TEXT, exec_time INTEGER, trade_id INTEGER,
+    UNIQUE(environment, exec_id)
+);
+CREATE TABLE IF NOT EXISTS ledger_entries (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL DEFAULT (datetime('now')),
+    environment TEXT NOT NULL, tx_id TEXT NOT NULL, event TEXT NOT NULL,
+    asset TEXT NOT NULL, qty REAL NOT NULL, usd_value REAL NOT NULL,
+    trade_id INTEGER, order_id TEXT, exec_id TEXT, note TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_tx ON ledger_entries(tx_id);
+CREATE TRIGGER IF NOT EXISTS ledger_no_update BEFORE UPDATE ON ledger_entries
+BEGIN SELECT RAISE(ABORT, 'the ledger is append-only'); END;
+CREATE TRIGGER IF NOT EXISTS ledger_no_delete BEFORE DELETE ON ledger_entries
+BEGIN SELECT RAISE(ABORT, 'the ledger is append-only'); END;
+CREATE TABLE IF NOT EXISTS asset_snapshots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL DEFAULT (datetime('now')),
+    environment TEXT NOT NULL, asset TEXT NOT NULL, qty REAL, price_usd REAL, value_usd REAL
+);
+CREATE TABLE IF NOT EXISTS reconciliation_runs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL DEFAULT (datetime('now')),
+    environment TEXT NOT NULL, status TEXT NOT NULL, critical INTEGER, warnings INTEGER,
+    summary TEXT, issues TEXT
+);
+CREATE TABLE IF NOT EXISTS account_adjustments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL DEFAULT (datetime('now')),
+    environment TEXT NOT NULL, asset TEXT NOT NULL, qty REAL, usd_value REAL, reason TEXT, tx_id TEXT, run_id INTEGER
+);
+"""
+
 
 def connect(db_path):
     folder = os.path.dirname(db_path)

@@ -4,6 +4,8 @@ import logging
 import time
 from decimal import Decimal
 
+import astra_accounting
+import astra_ledger as led
 from astra_data import record_order
 from astra_db import get_state, set_state
 from astra_exchange import BybitAPIError, ExchangeError, new_link_id
@@ -84,6 +86,13 @@ class SimBroker(BrokerBase):
         super().__init__(conn, strategy_version)
         if get_state(conn, "sim_cash") is None:
             set_state(conn, "sim_cash", repr(START_CASH))
+        if not led.has_opening(conn, self.environment):
+            holdings = {"USDT": (self.cash(), self.cash())}
+            for t in self.open_trades():
+                base = t["symbol"].split("/")[0]
+                q, v = holdings.get(base, (0.0, 0.0))
+                holdings[base] = (q + t["qty"], v + t["qty"] * t["entry_price"])
+            led.post_opening(conn, self.environment, holdings)
 
     def start_equity(self):
         return START_CASH
@@ -106,6 +115,9 @@ class SimBroker(BrokerBase):
             return None
         tid = self._insert_trade(signal, signal_id, qty, fill, fee)
         self._set_cash(self.cash() - cost)
+        astra_accounting.record_fills(self.conn, self.environment, signal.symbol, "Buy", "sim-%d" % tid, "",
+                                      [{"qty": qty, "price": fill, "fee": fee, "fee_coin": "USDT", "exec_id": "sim-%d-buy" % tid}], tid)
+        led.post_buy(self.conn, self.environment, signal.symbol, qty, fill, 0.0, fee, trade_id=tid)
         record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), qty,
                      signal.entry, qty, fill, fee, 0, "filled", trade_id=tid)
         return tid
@@ -120,6 +132,10 @@ class SimBroker(BrokerBase):
         fee = fill * t["qty"] * FEE
         pnl = self._finalize_close(t, fill, fee, reason)
         self._set_cash(self.cash() + fill * t["qty"] - fee)
+        astra_accounting.record_fills(self.conn, self.environment, t["symbol"], "Sell", "sim-%d" % t["id"], "",
+                                      [{"qty": t["qty"], "price": fill, "fee": fee, "fee_coin": "USDT",
+                                        "exec_id": "sim-%d-sell" % t["id"]}], t["id"])
+        led.post_sell(self.conn, self.environment, t["symbol"], t["qty"], fill, 0.0, fee, trade_id=t["id"])
         record_order(self.conn, self.environment, t["symbol"], "Sell", t["strategy"], t["qty"], price, t["qty"],
                      fill, fee, 0, "filled", trade_id=t["id"], note=reason)
         return pnl
@@ -140,6 +156,7 @@ class DemoBroker(BrokerBase):
         self.client = client
         self.sleep = sleep
         self.guard = guard
+        self.require_accounting = False          # the bot switches this on once the ledger can be trusted
         if get_state(conn, "demo_start_equity") is None:
             try:
                 set_state(conn, "demo_start_equity", repr(client.total_equity()))
@@ -199,6 +216,9 @@ class DemoBroker(BrokerBase):
 
     def open_position(self, signal, qty, signal_id=None):
         base, quote = signal.symbol.split("/")
+        if self.require_accounting and not led.has_opening(self.conn, self.environment):
+            self.last_error = "accounting is not ready yet (no opening balance recorded)"
+            return None
         if self.guard is not None:
             ok, why = self.guard.can_open()
             if not ok:
@@ -229,6 +249,8 @@ class DemoBroker(BrokerBase):
         net_qty = got - fee_base
         fee_value = fee_base * avg + fee_quote
         tid = self._insert_trade(signal, signal_id, net_qty, avg, fee_value, order_id)
+        astra_accounting.record_fills(self.conn, self.environment, signal.symbol, "Buy", order_id, "", execs, tid)
+        led.post_buy(self.conn, self.environment, signal.symbol, got, avg, fee_base, fee_quote, trade_id=tid, order_id=order_id)
         record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), float(q),
                      signal.entry, got, avg, fee_value, latency, "filled" if got >= float(q) * 0.99 else "partial",
                      trade_id=tid, order_id=order_id)
@@ -258,4 +280,9 @@ class DemoBroker(BrokerBase):
             sum(e["fee"] for e in execs if e["fee_coin"] == base) * avg
         record_order(self.conn, self.environment, t["symbol"], "Sell", t["strategy"], float(q), price, sold, avg, fee,
                      latency, "filled" if sold >= float(q) * 0.99 else "partial", trade_id=t["id"], order_id=order_id, note=reason)
-        return self._finalize_close(t, avg, fee, reason, proceeds=sold * avg, order_id=order_id)
+        pnl = self._finalize_close(t, avg, fee, reason, proceeds=sold * avg, order_id=order_id)
+        astra_accounting.record_fills(self.conn, self.environment, t["symbol"], "Sell", order_id, "", execs, t["id"])
+        led.post_sell(self.conn, self.environment, t["symbol"], sold, avg,
+                      sum(e["fee"] for e in execs if e["fee_coin"] == base),
+                      sum(e["fee"] for e in execs if e["fee_coin"] != base), trade_id=t["id"], order_id=order_id)
+        return pnl

@@ -1,6 +1,8 @@
-# Upgrading to v1.2.0
-Upload ALL files in this zip to the root of your GitHub repo (same names overwrite; new files are added).
-requirements.txt now lists Pillow, so Render installs it on the next deploy (charts need it).
-Your database upgrades itself (new tables and columns); nothing is lost. Environment variables stay the same.
-After Render restarts: send /status (it should say v1.2.0), then /resume if trading is still stopped, then /menu.
-The first insights need about two days of data: Astra judges each hourly decision 48 hours after it is made.
+# Upgrading to v1.3.0
+Upload ALL files in this zip to the root of your GitHub repo, choosing "Commit directly to the main branch".
+Your database upgrades itself (new tables); nothing is lost. Environment variables stay the same.
+After Render restarts: send /status (it should say v1.3.0), then /account and /equity.
+The ledger starts from what the Bybit account holds at that moment (the "opening balance"). Earlier trades stay in
+/report and /strategies; the ledger covers everything from the upgrade onward.
+If /reconcile lists a coin you did not trade with Astra, that is exactly what the new check is for: send /accept to see it,
+then /accept confirm <reason> once you are sure it is yours.

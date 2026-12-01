@@ -22,6 +22,8 @@ def menu_buttons(auto_on, halted):
         [_b("🤖 Auto: ON ✅" if auto_on else "🤖 Auto: OFF", "m:auto"),
          _b("▶ Resume" if halted else "🛑 STOP", "m:resume" if halted else "m:stop")],
         [_b("🩺 Health", "m:health"), _b("🔐 Verify", "m:verify"), _b("🔁 Reconcile", "m:reconcile")],
+        [_b("💼 Account", "m:account"), _b("📒 Equity", "m:equity"), _b("💰 Balances", "m:balances")],
+        [_b("🧾 P&L", "m:pnl"), _b("💸 Fees", "m:fees"), _b("🔍 Audit", "m:audit")],
         [_b("💾 Backup", "m:backup"), _b("📤 Export data", "m:export")],
     ]
 

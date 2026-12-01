@@ -1,4 +1,4 @@
-# ASTRA v1.2.0 - Decision Intelligence Edition (demo only)
+# ASTRA v1.3.0 - Accounting & Cash-Aware Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,22 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.2.0 adds
+## What v1.3.0 adds
+- **Cash-aware sizing**: Spot cannot borrow, so an order can only use FREE USDT. Astra now sizes each trade to the free
+  cash (and an 80% total-exposure cap), scales a trade down if cash is short, skips it if less than half would fit, and
+  never sends an order the account cannot pay for. Skips are recorded; the chat gets at most one notice an hour.
+  (This fixes the repeated "Bybit error 170131: Insufficient balance".)
+- **Append-only ledger**: every buy, sell, fee, deposit and correction is a balanced entry; the database refuses edits
+  and deletes. `/ledger` shows the latest transactions.
+- **Fills stored once** by exchange execution id, so replays and restarts can never create duplicates.
+- **Wallet vs ledger check**: anything in the Bybit wallet that Astra's records do not explain is reported, never
+  silently changed. `/accept` shows it and `/accept confirm <reason>` records an audited adjustment.
+- **Equity explained**: `/equity` splits the change into realised, unrealised (after entry fees), Bybit-vs-Astra price
+  source, coins Astra did not trade, and what is still unexplained. `/balances`, `/pnl`, `/fees`, `/account`, `/audit`
+  and `/funnel` (decisions -> verdicts -> trades) answer the rest. Status now shows free USDT and coins held outside
+  Astra's trades.
+
+## What v1.2.0 added
 - **Button dashboard**: `/menu` opens an inline-button panel (status, positions, signals, risk, strategies, regime,
   charts, auto on/off, stop/resume, health, verify, reconcile, backup, export). Buttons edit the same message.
 - **Charts** (Pillow): equity curve, drawdown and per-strategy profit as images in Telegram (`/chart equity`).
@@ -91,4 +106,4 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
   strategy has an edge, and which ones to switch off.
 
 ## Tests
-`python -m unittest -v test_astra` - 93 offline tests (strategies, risk, brokers, backup, bot commands).
+`python -m unittest -v test_astra` - 118 offline tests (strategies, risk, brokers, backup, bot commands).

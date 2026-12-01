@@ -27,6 +27,8 @@ def validate_safety(s):
         raise ConfigError("weekly_loss_limit_pct must be 0-20 and max_drawdown_pct 0-50.")
     if s.risk.max_consecutive_losses < 1 or s.risk.loss_pause_hours < 0:
         raise ConfigError("max_consecutive_losses must be at least 1 and loss_pause_hours cannot be negative.")
+    if not (10 <= s.risk.max_exposure_pct <= 100):
+        raise ConfigError("max_exposure_pct must be between 10 and 100.")
     if s.risk.maximum_open_trades < 1:
         raise ConfigError("maximum_open_trades must be at least 1.")
 
