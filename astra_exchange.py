@@ -121,10 +121,25 @@ class DemoClient:
         return res["orderId"]
 
     def find_order(self, symbol, link_id):
-        res = self._request("GET", "/v5/order/realtime", {
-            "category": "spot", "symbol": to_bybit_symbol(symbol), "orderLinkId": link_id})
+        """A market order fills at once, so it is no longer 'open': look in the open orders AND the order history."""
+        for path in ("/v5/order/realtime", "/v5/order/history"):
+            res = self._request("GET", path, {"category": "spot", "symbol": to_bybit_symbol(symbol),
+                                              "orderLinkId": link_id, "limit": 5})
+            rows = res.get("list", [])
+            if rows:
+                return rows[0]["orderId"]
+        return None
+
+    def order_summary(self, symbol, order_id):
+        """Bybit's own summary of one finished order: used when the fill list is slow to show it."""
+        res = self._request("GET", "/v5/order/history", {"category": "spot", "symbol": to_bybit_symbol(symbol),
+                                                         "orderId": order_id, "limit": 1})
         rows = res.get("list", [])
-        return rows[0]["orderId"] if rows else None
+        if not rows:
+            return None
+        o = rows[0]
+        return {"status": o.get("orderStatus"), "qty": float(o.get("cumExecQty") or 0), "avg": float(o.get("avgPrice") or 0),
+                "fee": float(o.get("cumExecFee") or 0), "side": o.get("side")}
 
     def executions(self, symbol, order_id):
         res = self._request("GET", "/v5/execution/list", {

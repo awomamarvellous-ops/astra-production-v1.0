@@ -1,4 +1,5 @@
 """Layer 8: the Telegram control panel, the trading loop, alerts and safety monitors."""
+import json
 import logging
 import re
 import time
@@ -6,6 +7,7 @@ import traceback
 from datetime import datetime, timezone
 
 import astra_accounting
+import astra_adopt
 import astra_charts
 import astra_ledger as led
 from astra_brokers import FillUncertain
@@ -47,6 +49,7 @@ HELP = (
     "/auto on|off  /mode  /watchlist  /watch add SOL\n"
     "/strategy off breakout  /close SOL\n"
     "/account /equity /balances /pnl /fees /ledger /audit /funnel /accept\n"
+    "/adopt - take over coins Astra bought but never recorded (/adopt confirm)\n"
     "/history DOGE - Bybit's own record of fills for a coin (who bought it, and is it recorded)\n"
     "/backup  /testtrade  /fund 10000\n"
     "/stop (or /kill) - emergency stop   /resume"
@@ -198,7 +201,70 @@ class Bot:
         trades = self.broker.open_trades()
         return self.broker.equity(self.live_prices([t["symbol"] for t in trades]))
 
-    def alert_and_halt(self, text):
+    def pending(self):
+        try:
+            return json.loads(get_state(self.conn, "pending_orders", "[]") or "[]")
+        except ValueError:
+            return []
+
+    def save_pending(self, items):
+        set_state(self.conn, "pending_orders", json.dumps(items))
+
+    def handle_uncertain(self, exc, symbol, sig=None, sid=None, qty=None):
+        """An order reached the exchange but its fill is not confirmed. Remember it so Astra can finish the job later."""
+        recoverable = bool(getattr(exc, "order_id", None))
+        if recoverable and getattr(exc, "trade_id", None):
+            self.save_pending(self.pending() + [{"kind": "sell", "trade_id": exc.trade_id, "order_id": exc.order_id,
+                                                  "reason": exc.reason or "exit", "symbol": symbol, "ts": time.time()}])
+        elif recoverable and sig is not None:
+            self.save_pending(self.pending() + [{"kind": "buy", "sid": sid, "order_id": exc.order_id, "symbol": symbol, "qty": qty,
+                                                  "entry": sig.entry, "stop": sig.stop_loss, "target": sig.take_profit, "score": sig.score,
+                                                  "strategy": sig.strategy, "reasoning": sig.reasoning, "regime": sig.regime, "ts": time.time()}])
+        self.alert_and_halt("%s: %s." % (symbol, exc) + (" Astra keeps checking Bybit and will record it by itself; trading resumes "
+                                                          "automatically once it does." if recoverable else
+                                                          " Astra cannot find the order id; check the Bybit app, then send /adopt."),
+                            reason="pending_fill" if recoverable else "uncertain_order")
+
+    def recover_pending(self):
+        items = self.pending()
+        if not items:
+            return
+        keep = []
+        for p in items:
+            try:
+                if p["kind"] == "buy":
+                    sig = Signal(p["symbol"], "1h", p["score"], p["entry"], p["stop"], p["target"], 2.0, p.get("regime", ""),
+                                 p.get("reasoning", ""), True, "", p.get("strategy", "trend_momentum"))
+                    tid = self.broker.confirm_buy(sig, p.get("sid"), p["order_id"], p["qty"])
+                    if tid:
+                        if p.get("sid"):
+                            self.set_signal_status(p["sid"], "executed")
+                        t = self.conn.execute("SELECT * FROM trades WHERE id=?", (tid,)).fetchone()
+                        self.say("RECOVERED: the %s buy was confirmed late and is now recorded.\nQty %.6g at %.6g | Stop %.6g | Target %.6g"
+                                 % (p["symbol"], t["qty"], t["entry_price"], t["stop_loss"], t["take_profit"]))
+                        self.backup_now("trade recovered")
+                        continue
+                else:
+                    pnl = self.broker.confirm_sell(p["trade_id"], p["order_id"], p["reason"])
+                    if pnl is not None:
+                        self.say("RECOVERED: the %s sell was confirmed late. TRADE CLOSED by %s: %s" % (p["symbol"], p["reason"].replace("_", " "), _money(pnl)))
+                        self.check_daily_limit()
+                        self.backup_now("trade recovered")
+                        continue
+            except ExchangeError as exc:
+                log.warning("pending order not confirmed yet: %s", exc)
+            keep.append(p)
+            if time.time() - p["ts"] > 7200:
+                self.notify_once("stuck_%s" % p["order_id"], "Still cannot confirm the %s %s order after 2 hours. Check the Bybit app, "
+                                                              "then send /adopt." % (p["symbol"], p["kind"]))
+        self.save_pending(keep)
+        if not keep and get_state(self.conn, "halt_reason") == "pending_fill":
+            set_state(self.conn, "halted", "0")
+            set_state(self.conn, "halt_reason", "")
+            self.say("Trading resumed: the unconfirmed order is now recorded.")
+
+    def alert_and_halt(self, text, reason=""):
+        set_state(self.conn, "halt_reason", reason)
         self.risk_event("emergency_stop", text)
         set_state(self.conn, "halted", "1")
         self.say("ALERT: " + text + "\nEMERGENCY STOP: new orders are stopped. Check the Bybit app, then send /resume.")
@@ -322,7 +388,7 @@ class Bot:
             "/risk": self.cmd_risk, "/verify": self.cmd_verify, "/reconcile": self.cmd_reconcile,
             "/account": self.cmd_account, "/equity": self.cmd_equity, "/balances": self.cmd_balances, "/pnl": self.cmd_pnl,
             "/fees": self.cmd_fees, "/ledger": self.cmd_ledger, "/audit": self.cmd_audit, "/accept": self.cmd_accept,
-            "/funnel": self.cmd_funnel, "/history": self.cmd_history,
+            "/funnel": self.cmd_funnel, "/history": self.cmd_history, "/adopt": self.cmd_adopt,
             "/confirmaccount": self.cmd_confirmaccount,
             "/backup": self.cmd_backup, "/fund": self.cmd_fund, "/testtrade": self.cmd_testtrade,
             "/stop": self.cmd_stop, "/resume": self.cmd_resume,
@@ -564,8 +630,8 @@ class Bot:
             price = self.market.get_price(sym)
             pnl = self.broker.close_trade(row["id"], price, "manual")
         except FillUncertain as exc:
-            self.alert_and_halt(str(exc))
-            return "Close not confirmed."
+            self.handle_uncertain(exc, sym)
+            return "Close not confirmed yet - Astra keeps checking."
         except ExchangeError as exc:
             return "Could not close %s: %s" % (sym, exc)
         self.check_daily_limit()
@@ -580,6 +646,7 @@ class Bot:
 
     def cmd_resume(self, a):
         set_state(self.conn, "halted", "0")
+        set_state(self.conn, "halt_reason", "")
         note = ""
         if get_state(self.conn, "notified_maxdd") == "1":          # you accept the drawdown: measure from here
             try:
@@ -831,26 +898,73 @@ class Bot:
         if not rows:
             return ("Bybit shows no fills for %s in the last %d days (wallet holds %.6g). Older orders are in the Bybit app: "
                     "Demo > Orders > Order history." % (sym, days, held))
-        known_exec = {r[0] for r in self.conn.execute("SELECT exec_id FROM exchange_fills")}
-        known_order = {x for r in self.conn.execute("SELECT entry_order_id, exit_order_id FROM trades") for x in r if x}
-        rows.sort(key=lambda e: -e.get("time", 0))
+        orders = astra_adopt.group_orders(rows)
         tot = {("astra", "Buy"): 0.0, ("astra", "Sell"): 0.0, ("other", "Buy"): 0.0, ("other", "Sell"): 0.0}
-        lines = ["🔎 Bybit fills for %s, last %d days (newest first)" % (sym, days)]
-        for e in rows:
-            mine = e["link"].startswith("astra-")
-            tot[("astra" if mine else "other", e["side"])] += e["qty"]
+        lines = ["🔎 Bybit orders for %s, last %d days (newest first)" % (sym, days)]
+        for g in orders:
+            mine = g["link"].startswith("astra-")
+            tot[("astra" if mine else "other", g["side"])] += g["qty"]
             if len(lines) <= 15:
-                recorded = e.get("exec_id") in known_exec or e["orderId"] in known_order
-                stamp = datetime.fromtimestamp(e.get("time", 0) / 1000, timezone.utc).strftime("%m-%d %H:%M")
+                stamp = datetime.fromtimestamp(g["time_ms"] / 1000, timezone.utc).strftime("%m-%d %H:%M")
                 lines.append("%s %s %.6g @ %.6g - %s - %s" % (
-                    stamp, e["side"].upper(), e["qty"], e.get("price", 0.0),
-                    "placed by Astra" if mine else "NOT placed by Astra",
-                    "recorded in Astra's database" if recorded else "NOT in Astra's database"))
-        if len(rows) > 15:
-            lines.append("... and %d older fills" % (len(rows) - 15))
+                    stamp, g["side"].upper(), g["qty"], g["price"], "placed by Astra" if mine else "NOT placed by Astra",
+                    "recorded in Astra's database" if astra_adopt.is_recorded(self.conn, sym, g) else "NOT in Astra's database"))
+        if len(orders) > 15:
+            lines.append("... and %d older orders" % (len(orders) - 15))
         lines.append("Astra bought %.6g, sold %.6g. Other orders bought %.6g, sold %.6g. Wallet holds %.6g now." % (
             tot[("astra", "Buy")], tot[("astra", "Sell")], tot[("other", "Buy")], tot[("other", "Sell")], held))
         return "\n".join(lines)
+
+    def cmd_adopt(self, a):
+        """Takes over coins that Astra itself bought but never recorded, so Astra manages and exits them."""
+        client = getattr(self.broker, "client", None)
+        if client is None:
+            return "/adopt only works in Bybit demo mode."
+        confirm = bool(a) and a[0].lower() == "confirm"
+        try:
+            wallet = client.wallet_balances()
+            tracked = {}
+            for t in self.broker.open_trades():
+                base = t["symbol"].split("/")[0]
+                tracked[base] = tracked.get(base, 0.0) + t["qty"]
+            symbols = list(dict.fromkeys(self.watchlist() + [c + "/USDT" for c, q in wallet.items()
+                                                              if c not in astra_adopt.STABLES and q > 0]))
+            prices = self.live_prices(symbols)
+            cands, notes = astra_adopt.find_candidates(self.conn, client, symbols, wallet, tracked, prices)
+        except ExchangeError as exc:
+            return "Could not read Bybit: %s" % exc
+        if not cands:
+            return "Nothing to adopt: every coin in the wallet is either an open Astra trade or not explained by an Astra buy." + \
+                   ("".join("\n- " + n for n in notes))
+        if not confirm:
+            out = ["🧩 Astra bought these but never recorded them, and still holds them:"]
+            for c in cands:
+                stamp = datetime.fromtimestamp(c["time_ms"] / 1000, timezone.utc).strftime("%m-%d %H:%M")
+                line = "%s: bought %.6g at %.6g on %s UTC (%.6g held). Levels from %s: stop %.6g, target %.6g." % (
+                    c["symbol"], c["qty_gross"], c["price"], stamp, c["net_qty"], c["source"], c["stop"], c["target"])
+                now = c.get("now")
+                if now and now <= c["stop"]:
+                    line += " Price now %.6g is BELOW the stop, so adopting sells it straight away (about %s)." % (
+                        now, _money((now - c["price"]) * c["net_qty"]))
+                elif now:
+                    line += " Price now %.6g (%s)." % (now, _money((now - c["price"]) * c["net_qty"]))
+                out.append(line)
+            out += [("Not adopted: " + n) for n in notes]
+            out.append("Send /adopt confirm to adopt them. Astra then checks their stops every minute like any trade.")
+            return "\n\n".join(out)
+        done = []
+        for c in cands:
+            if self.conn.execute("SELECT 1 FROM trades WHERE entry_order_id=?", (c["order_id"],)).fetchone():
+                continue
+            base = c["symbol"].split("/")[0]
+            missing = led.balances(self.conn, self.env).get(base, 0.0) < wallet.get(base, 0.0) - c["net_qty"] * 0.5
+            tid = self.broker.adopt_buy(c, c["signal_id"], post_ledger=missing)
+            if c["signal_id"]:
+                self.set_signal_status(c["signal_id"], "executed")
+            self.risk_event("adopted_trade", "%s order %s" % (c["symbol"], c["order_id"]), c["symbol"])
+            done.append("%s as trade #%d (stop %.6g, target %.6g)" % (c["symbol"], tid, c["stop"], c["target"]))
+        self.backup_now("adopted")
+        return "Adopted: " + "; ".join(done) + ". Astra will now manage the exits." if done else "Already adopted."
 
     def cmd_funnel(self, a):
         q = lambda sql, *args: self.conn.execute(sql, args).fetchone()[0]
@@ -1007,7 +1121,7 @@ class Bot:
             tid = self.broker.open_position(sig, qty, sid)
         except FillUncertain as exc:
             self.set_signal_status(sid, "rejected", "fill not confirmed")
-            return self.alert_and_halt("%s %s" % (sig.symbol, exc))
+            return self.handle_uncertain(exc, sig.symbol, sig=sig, sid=sid, qty=qty)
         if tid is None:
             reason = (self.broker.last_error or "order not placed").rstrip(".")
             self.set_signal_status(sid, "rejected", reason)
@@ -1029,13 +1143,17 @@ class Bot:
             return
         self.last_scan = time.time()
         failed = False
+        try:
+            self.recover_pending()
+        except Exception:
+            log.error("pending recovery failed:\n%s", traceback.format_exc())
         for sym in self.watchlist():
             try:
                 self.check_exits(sym)
                 if not self.halted():
                     self.scan(sym)
             except FillUncertain as exc:
-                self.alert_and_halt("%s %s" % (sym, exc))
+                self.handle_uncertain(exc, sym)
             except ExchangeError as exc:
                 log.warning("scan problem %s: %s", sym, exc)
                 failed = True
@@ -1066,7 +1184,8 @@ class Bot:
             self.backup_now("scheduled")
 
     def check_exits(self, sym):
-        row = next((t for t in self.broker.open_trades() if t["symbol"] == sym), None)
+        waiting = {p["trade_id"] for p in self.pending() if p["kind"] == "sell"}
+        row = next((t for t in self.broker.open_trades() if t["symbol"] == sym and t["id"] not in waiting), None)
         if not row:
             return
         opened_ms = datetime.strptime(row["opened_at"], "%Y-%m-%d %H:%M:%S").replace(

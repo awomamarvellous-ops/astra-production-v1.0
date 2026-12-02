@@ -15,9 +15,11 @@ from astra_brokers import DemoBroker, FillUncertain, SimBroker, floor_to_step, f
 from astra_config import ConfigError, load_settings
 from astra_db import connect, get_state, set_state
 import io
+from datetime import datetime, timezone
 import zipfile
 
 import astra_accounting
+import astra_adopt
 import astra_charts
 import astra_ledger as led
 import astra_data
@@ -1335,7 +1337,7 @@ class HistoryCommand(unittest.TestCase):
         broker.open_position(sig, 10.0)                                  # recorded Astra buy
         now = int(time.time() * 1000)
         client.history.append({"orderId": "orphan", "link": "astra-lost", "side": "Buy", "qty": 7.0, "symbol": "BTC/USDT",
-                               "time": now + 5, "exec_id": "orphan-x", "price": 100.0})          # Astra order never saved
+                               "time": now - 7_200_000, "exec_id": "orphan-x", "price": 100.0})          # Astra order never saved
         client.history.append({"orderId": "hand", "link": "", "side": "Buy", "qty": 3.0, "symbol": "BTC/USDT",
                                "time": now + 9, "exec_id": "hand-x", "price": 100.0})            # placed in the Bybit app
         send(bot, "/history BTC")
@@ -1356,6 +1358,105 @@ class HistoryCommand(unittest.TestCase):
         bot2, api2, *_ = make_bot()
         send(bot2, "/history BTC")
         self.assertIn("only works in Bybit demo mode", api2.sent[-1])
+
+
+class RecoveryAndAdoption(unittest.TestCase):
+    def test_unconfirmed_buy_is_recovered_automatically_and_trading_resumes(self):
+        client = FakeDemoClient(fail_fill=True)
+        bot, api, conn, broker, _ = make_bot(env="demo", client=client)
+        bot.init_accounting()
+        send(bot, "/auto on")
+        bot.tick()
+        self.assertTrue(bot.halted())
+        self.assertEqual(len(bot.pending()), 1)
+        self.assertTrue(any("keeps checking" in m for m in api.sent))
+        self.assertEqual(broker.open_trades(), [])
+        client.fail_fill = False                                  # Bybit's fill list catches up
+        bot.last_scan = 0
+        bot.tick()
+        self.assertTrue(any(m.startswith("RECOVERED") for m in api.sent))
+        self.assertEqual(bot.pending(), [])
+        self.assertGreaterEqual(len(broker.open_trades()), 1)
+        self.assertTrue(any("Trading resumed" in m for m in api.sent))
+        n = conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0]
+        bot.recover_pending()
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0], n)      # never recorded twice
+
+    def test_unconfirmed_sell_is_finished_later_and_not_sold_twice(self):
+        client = FakeDemoClient()
+        bot, api, conn, broker, _ = make_bot(env="demo", client=client)
+        bot.init_accounting()
+        sig = Signal("BTC/USDT", "1h", 80, 100.0, 97.0, 106.0, 2.0, "t", "r", True, "", "pullback")
+        broker.open_position(sig, 10.0)
+        client.fail_fill = True
+        send(bot, "/close BTC")
+        self.assertEqual([p["kind"] for p in bot.pending()], ["sell"])
+        sells = [o for o in client.orders if o[0] == "Sell"]
+        bot.last_scan = 0
+        bot.tick()
+        self.assertEqual([o for o in client.orders if o[0] == "Sell"], sells)       # no second sell while one is pending
+        client.fail_fill = False
+        bot.last_scan = 0
+        bot.tick()
+        self.assertEqual(conn.execute("SELECT status FROM trades").fetchone()[0], "closed")
+        self.assertEqual(bot.pending(), [])
+        self.assertEqual(led.unexplained(conn, "exchange_demo", client.wallet_balances()), {})
+
+    def orphan_setup(self, held=334.142):
+        client = FakeDemoClient()
+        client.holdings["LINK"] = held
+        bot, api, conn, broker, _ = make_bot(env="demo", client=client)
+        bot.init_accounting()
+        when = int(time.time() * 1000) - 3 * 3600 * 1000
+        client.history.append({"orderId": "o1", "link": "astra-abc", "side": "Buy", "qty": 334.476, "price": 9.204, "fee": 0.334476,
+                               "fee_coin": "LINK", "symbol": "LINK/USDT", "time": when, "exec_id": "o1-x"})
+        stamp = astra_adopt._utc(when)
+        conn.execute("INSERT INTO signals(symbol, timeframe, strategy_version, strategy, score, status, reject_reason, entry, stop_loss, take_profit, created_at) "
+                     "VALUES('LINK/USDT','1h','t','breakout',90,'rejected','fill not confirmed',9.2,9.05,9.51,?)", (stamp,))
+        conn.commit()
+        return bot, api, conn, broker, client
+
+    def test_adopt_previews_then_takes_over_an_unrecorded_astra_buy(self):
+        bot, api, conn, broker, client = self.orphan_setup()
+        send(bot, "/adopt")
+        self.assertIn("LINK/USDT", api.sent[-1])
+        self.assertIn("stop 9.05", api.sent[-1])
+        self.assertEqual(broker.open_trades(), [])                          # a preview changes nothing
+        send(bot, "/adopt confirm")
+        t = conn.execute("SELECT * FROM trades").fetchone()
+        self.assertEqual((t["symbol"], t["status"], t["entry_order_id"]), ("LINK/USDT", "open", "o1"))
+        self.assertAlmostEqual(t["qty"], 334.142, places=3)
+        self.assertEqual((t["stop_loss"], t["take_profit"]), (9.05, 9.51))
+        self.assertLess(t["opened_at"], astra_adopt._utc(int(time.time() * 1000) - 2 * 3600 * 1000))
+        self.assertEqual(led.unexplained(conn, "exchange_demo", client.wallet_balances()), {})   # ledger already had the coins
+        self.assertEqual(led.verify(conn, "exchange_demo")[1], 0)
+        send(bot, "/adopt confirm")
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0], 1)           # never adopted twice
+        self.assertIn("Nothing to adopt", api.sent[-1])
+
+    def test_adopt_refuses_when_the_wallet_is_not_explained_by_astra_buys(self):
+        bot, api, conn, broker, client = self.orphan_setup(held=900.0)
+        send(bot, "/adopt confirm")
+        self.assertEqual(broker.open_trades(), [])
+        self.assertIn("not adopting", api.sent[-1])
+
+    def test_a_neighbouring_trade_cannot_hide_an_unrecorded_buy(self):
+        conn = connect(":memory:")
+        conn.execute("INSERT INTO trades(symbol, environment, strategy_version, side, qty, entry_price, stop_loss, take_profit, status, opened_at) "
+                     "VALUES('DOGE/USDT','exchange_demo','t','buy',33719.1,0.05737,0.056,0.06,'open','2026-11-30 01:00:07')")
+        conn.commit()
+        ms = lambda s: int(datetime.strptime(s, "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc).timestamp() * 1000)
+        lost = {"order_id": "a", "side": "Buy", "price": 0.05747, "time_ms": ms("2026-11-30 00:00:02")}
+        kept = {"order_id": "b", "side": "Buy", "price": 0.05737, "time_ms": ms("2026-11-30 01:00:02")}
+        self.assertFalse(astra_adopt.is_recorded(conn, "DOGE/USDT", lost))      # one hour earlier: genuinely missing
+        self.assertTrue(astra_adopt.is_recorded(conn, "DOGE/USDT", kept))       # the trade made before order ids existed
+
+    def test_fill_confirmation_falls_back_to_the_order_summary(self):
+        client = FakeDemoClient(fail_fill=True)
+        client.order_summary = lambda sym, oid: {"status": "Filled", "qty": 5.0, "avg": 100.0, "fee": 0.005, "side": "Buy"}
+        b = DemoBroker(connect(":memory:"), "t", client, sleep=lambda x: None)
+        execs = b.confirm_order("BTC/USDT", "Buy", "ord1")
+        self.assertEqual((execs[0]["qty"], execs[0]["fee_coin"]), (5.0, "BTC"))
 
 
 class BackupTests(unittest.TestCase):

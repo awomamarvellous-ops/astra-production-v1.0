@@ -2,6 +2,7 @@
 Both expose the same methods, so strategies and risk rules never know which one is in use."""
 import logging
 import time
+from datetime import datetime, timezone
 from decimal import Decimal
 
 import astra_accounting
@@ -9,6 +10,7 @@ import astra_ledger as led
 from astra_data import record_order
 from astra_db import get_state, set_state
 from astra_exchange import BybitAPIError, ExchangeError, new_link_id
+from astra_strategies import Signal
 
 log = logging.getLogger("astra")
 
@@ -17,8 +19,18 @@ FEE = 0.001
 SLIP = 0.0005
 
 
+CONFIRM_TRIES = 18
+
+
 class FillUncertain(ExchangeError):
-    """An order may have reached the exchange but we could not confirm it. Needs a human look."""
+    """An order reached the exchange but its fill could not be confirmed (yet). The bot records it as pending and keeps
+    checking, so nothing is lost."""
+
+    def __init__(self, message, order_id=None, link=None):
+        super().__init__(message)
+        self.order_id, self.link = order_id, link
+        self.trade_id = None
+        self.reason = ""
 
 
 def floor_to_step(value, step):
@@ -201,18 +213,33 @@ class DemoBroker(BrokerBase):
             try:
                 order_id = self.client.find_order(symbol, link)
             except ExchangeError:
-                raise FillUncertain("order may have been placed but could not be checked: %s" % exc)
+                raise FillUncertain("order may have been placed but could not be checked: %s" % exc, None, link)
             if order_id is None:
                 raise ExchangeError("order not placed: %s" % exc)
-        for _ in range(12):
-            try:
-                execs = self.client.executions(symbol, order_id)
-            except ExchangeError:
-                execs = []
+        for i in range(CONFIRM_TRIES):                        # about 40 seconds, backing off: Bybit's fill list can lag
+            execs = self.confirm_order(symbol, side, order_id, use_summary=i >= 3)
             if execs:
                 return order_id, execs
-            self.sleep(0.8)
-        raise FillUncertain("order %s placed but no fill was confirmed" % order_id)
+            self.sleep(min(0.8 + 0.25 * i, 3.0))
+        raise FillUncertain("order %s was placed but its fill could not be confirmed yet" % order_id, order_id, link)
+
+    def confirm_order(self, symbol, side, order_id, use_summary=True):
+        """The fills of one order, or [] if Bybit does not show them yet. Falls back to Bybit's order summary."""
+        base, quote = symbol.split("/")
+        try:
+            execs = self.client.executions(symbol, order_id)
+        except ExchangeError:
+            execs = []
+        if execs or not use_summary or not hasattr(self.client, "order_summary"):
+            return execs
+        try:
+            s = self.client.order_summary(symbol, order_id)
+        except ExchangeError:
+            return []
+        if s and s.get("status") == "Filled" and s["qty"] > 0 and s["avg"] > 0:
+            return [{"qty": s["qty"], "price": s["avg"], "fee": s["fee"], "fee_coin": base if side == "Buy" else quote,
+                     "exec_id": "%s-summary" % order_id, "time": int(time.time() * 1000)}]
+        return []
 
     def open_position(self, signal, qty, signal_id=None):
         base, quote = signal.symbol.split("/")
@@ -242,6 +269,10 @@ class DemoBroker(BrokerBase):
             record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), qty,
                          signal.entry, 0.0, 0.0, 0.0, 0, "rejected", note=str(exc))
             return None
+        return self._record_buy(signal, signal_id, float(q), order_id, execs, latency)
+
+    def _record_buy(self, signal, signal_id, requested_qty, order_id, execs, latency=0, post_ledger=True):
+        base, quote = signal.symbol.split("/")
         got = sum(e["qty"] for e in execs)
         avg = sum(e["qty"] * e["price"] for e in execs) / got
         fee_base = sum(e["fee"] for e in execs if e["fee_coin"] == base)
@@ -250,10 +281,31 @@ class DemoBroker(BrokerBase):
         fee_value = fee_base * avg + fee_quote
         tid = self._insert_trade(signal, signal_id, net_qty, avg, fee_value, order_id)
         astra_accounting.record_fills(self.conn, self.environment, signal.symbol, "Buy", order_id, "", execs, tid)
-        led.post_buy(self.conn, self.environment, signal.symbol, got, avg, fee_base, fee_quote, trade_id=tid, order_id=order_id)
-        record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), float(q),
-                     signal.entry, got, avg, fee_value, latency, "filled" if got >= float(q) * 0.99 else "partial",
+        if post_ledger:
+            led.post_buy(self.conn, self.environment, signal.symbol, got, avg, fee_base, fee_quote, trade_id=tid, order_id=order_id)
+        record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), requested_qty,
+                     signal.entry, got, avg, fee_value, latency, "filled" if got >= requested_qty * 0.99 else "partial",
                      trade_id=tid, order_id=order_id)
+        return tid
+
+    def confirm_buy(self, signal, signal_id, order_id, requested_qty):
+        """Late confirmation of a buy that was placed earlier. Never records the same order twice."""
+        existing = self.conn.execute("SELECT id FROM trades WHERE entry_order_id=?", (order_id,)).fetchone()
+        if existing:
+            return existing["id"]
+        execs = self.confirm_order(signal.symbol, "Buy", order_id)
+        return self._record_buy(signal, signal_id, requested_qty, order_id, execs) if execs else None
+
+    def adopt_buy(self, cand, signal_id=None, post_ledger=False):
+        """Takes over a buy Astra placed earlier but never recorded, using the levels Astra had chosen for it."""
+        sig = Signal(cand["symbol"], "1h", 0.0, cand["price"], cand["stop"], cand["target"], 2.0, "adopted",
+                     "adopted: " + cand["source"], True, "", cand["strategy"])
+        execs = [{"qty": cand["qty_gross"], "price": cand["price"], "fee": cand["fee"], "fee_coin": cand["fee_coin"],
+                  "exec_id": cand.get("exec_id") or "%s-adopted" % cand["order_id"], "time": cand["time_ms"]}]
+        tid = self._record_buy(sig, signal_id, cand["qty_gross"], cand["order_id"], execs, post_ledger=post_ledger)
+        stamp = datetime.fromtimestamp(cand["time_ms"] / 1000, timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        self.conn.execute("UPDATE trades SET opened_at=? WHERE id=?", (stamp, tid))
+        self.conn.commit()
         return tid
 
     def close_trade(self, trade_id, price, reason):
@@ -272,8 +324,24 @@ class DemoBroker(BrokerBase):
         if float(q) < rules["min_qty"]:
             raise ExchangeError("remaining %s amount is below the exchange minimum; close it in the Bybit app" % base)
         started = time.time()
-        order_id, execs = self._place_and_confirm(t["symbol"], "Sell", fmt_decimal(q))
-        latency = int((time.time() - started) * 1000)
+        try:
+            order_id, execs = self._place_and_confirm(t["symbol"], "Sell", fmt_decimal(q))
+        except FillUncertain as exc:
+            exc.trade_id, exc.reason = t["id"], reason
+            raise
+        return self._record_sell(t, price, reason, order_id, execs, int((time.time() - started) * 1000), float(q))
+
+    def confirm_sell(self, trade_id, order_id, reason):
+        t = self.conn.execute("SELECT * FROM trades WHERE id=? AND status='open' AND environment=?",
+                              (trade_id, self.environment)).fetchone()
+        if t is None:
+            return None
+        execs = self.confirm_order(t["symbol"], "Sell", order_id)
+        return self._record_sell(t, t["entry_price"], reason, order_id, execs, 0, t["qty"]) if execs else None
+
+    def _record_sell(self, t, price, reason, order_id, execs, latency, requested_qty):
+        base, quote = t["symbol"].split("/")
+        q = requested_qty
         sold = sum(e["qty"] for e in execs)
         avg = sum(e["qty"] * e["price"] for e in execs) / sold
         fee = sum(e["fee"] for e in execs if e["fee_coin"] != base) + \

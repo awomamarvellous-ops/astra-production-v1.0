@@ -1,4 +1,4 @@
-# ASTRA v1.3.1 - Accounting & Cash-Aware Edition (demo only)
+# ASTRA v1.3.2 - Accounting & Cash-Aware Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,16 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.3.1 adds
+## What v1.3.2 adds
+- **Lost-fill fix.** Astra now waits about 40 seconds for a fill (it used to give up after about 10), falls back to Bybit's
+  order summary, and looks orders up in the order history too. If a fill still cannot be confirmed, the order is kept as
+  *pending*: Astra keeps checking, records it by itself when Bybit shows it, and resumes trading. A pending sell is never
+  repeated.
+- **`/adopt`**: takes over coins Astra bought but never recorded (matched to what the wallet holds), using the stop and
+  target Astra had chosen. `/adopt` previews, `/adopt confirm` adopts. Astra then exits them like any trade.
+- `/history` now lists orders, and no longer hides an unrecorded buy next to a recorded one.
+
+## What v1.3.1 added
 - `/history DOGE` reads Bybit's own fills for a coin (last 3-7 days) and marks each one as placed by Astra or not, and
   recorded in Astra's database or not. It answers "where did this coin come from?" from Bybit's records, not Astra's.
 
@@ -110,4 +119,4 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
   strategy has an edge, and which ones to switch off.
 
 ## Tests
-`python -m unittest -v test_astra` - 120 offline tests (strategies, risk, brokers, backup, bot commands).
+`python -m unittest -v test_astra` - 126 offline tests (strategies, risk, brokers, backup, bot commands).
