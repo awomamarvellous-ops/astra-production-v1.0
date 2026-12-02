@@ -47,6 +47,7 @@ HELP = (
     "/auto on|off  /mode  /watchlist  /watch add SOL\n"
     "/strategy off breakout  /close SOL\n"
     "/account /equity /balances /pnl /fees /ledger /audit /funnel /accept\n"
+    "/history DOGE - Bybit's own record of fills for a coin (who bought it, and is it recorded)\n"
     "/backup  /testtrade  /fund 10000\n"
     "/stop (or /kill) - emergency stop   /resume"
 )
@@ -321,7 +322,7 @@ class Bot:
             "/risk": self.cmd_risk, "/verify": self.cmd_verify, "/reconcile": self.cmd_reconcile,
             "/account": self.cmd_account, "/equity": self.cmd_equity, "/balances": self.cmd_balances, "/pnl": self.cmd_pnl,
             "/fees": self.cmd_fees, "/ledger": self.cmd_ledger, "/audit": self.cmd_audit, "/accept": self.cmd_accept,
-            "/funnel": self.cmd_funnel,
+            "/funnel": self.cmd_funnel, "/history": self.cmd_history,
             "/confirmaccount": self.cmd_confirmaccount,
             "/backup": self.cmd_backup, "/fund": self.cmd_fund, "/testtrade": self.cmd_testtrade,
             "/stop": self.cmd_stop, "/resume": self.cmd_resume,
@@ -810,6 +811,46 @@ class Bot:
             self.risk_event("adjustment_accepted", "%s %+.6g (%s)" % (asset, d, reason))
         self.conn.commit()
         return "Recorded %d audited adjustment(s): %s. They appear in /audit." % (len(diffs), reason)
+
+    def cmd_history(self, a):
+        """Bybit's own fills for one coin, each marked as Astra's or not, and recorded or not. The ground truth for
+        'where did this coin come from?'."""
+        client = getattr(self.broker, "client", None)
+        if client is None:
+            return "/history reads Bybit's record of fills, so it only works in Bybit demo mode."
+        if not a:
+            return "Use /history DOGE (or /history DOGE 5 for the last 5 days, up to 7)."
+        sym, days = _norm(a[0]), 3
+        if len(a) > 1 and a[1].isdigit():
+            days = max(1, min(7, int(a[1])))
+        try:
+            rows = client.recent_executions(sym, hours=days * 24)
+            held = client.wallet_balances().get(sym.split("/")[0], 0.0)
+        except ExchangeError as exc:
+            return "Could not read Bybit's history: %s" % exc
+        if not rows:
+            return ("Bybit shows no fills for %s in the last %d days (wallet holds %.6g). Older orders are in the Bybit app: "
+                    "Demo > Orders > Order history." % (sym, days, held))
+        known_exec = {r[0] for r in self.conn.execute("SELECT exec_id FROM exchange_fills")}
+        known_order = {x for r in self.conn.execute("SELECT entry_order_id, exit_order_id FROM trades") for x in r if x}
+        rows.sort(key=lambda e: -e.get("time", 0))
+        tot = {("astra", "Buy"): 0.0, ("astra", "Sell"): 0.0, ("other", "Buy"): 0.0, ("other", "Sell"): 0.0}
+        lines = ["🔎 Bybit fills for %s, last %d days (newest first)" % (sym, days)]
+        for e in rows:
+            mine = e["link"].startswith("astra-")
+            tot[("astra" if mine else "other", e["side"])] += e["qty"]
+            if len(lines) <= 15:
+                recorded = e.get("exec_id") in known_exec or e["orderId"] in known_order
+                stamp = datetime.fromtimestamp(e.get("time", 0) / 1000, timezone.utc).strftime("%m-%d %H:%M")
+                lines.append("%s %s %.6g @ %.6g - %s - %s" % (
+                    stamp, e["side"].upper(), e["qty"], e.get("price", 0.0),
+                    "placed by Astra" if mine else "NOT placed by Astra",
+                    "recorded in Astra's database" if recorded else "NOT in Astra's database"))
+        if len(rows) > 15:
+            lines.append("... and %d older fills" % (len(rows) - 15))
+        lines.append("Astra bought %.6g, sold %.6g. Other orders bought %.6g, sold %.6g. Wallet holds %.6g now." % (
+            tot[("astra", "Buy")], tot[("astra", "Sell")], tot[("other", "Buy")], tot[("other", "Sell")], held))
+        return "\n".join(lines)
 
     def cmd_funnel(self, a):
         q = lambda sql, *args: self.conn.execute(sql, args).fetchone()[0]

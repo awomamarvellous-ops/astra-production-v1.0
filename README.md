@@ -1,4 +1,4 @@
-# ASTRA v1.3.0 - Accounting & Cash-Aware Edition (demo only)
+# ASTRA v1.3.1 - Accounting & Cash-Aware Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,11 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.3.0 adds
+## What v1.3.1 adds
+- `/history DOGE` reads Bybit's own fills for a coin (last 3-7 days) and marks each one as placed by Astra or not, and
+  recorded in Astra's database or not. It answers "where did this coin come from?" from Bybit's records, not Astra's.
+
+## What v1.3.0 added
 - **Cash-aware sizing**: Spot cannot borrow, so an order can only use FREE USDT. Astra now sizes each trade to the free
   cash (and an 80% total-exposure cap), scales a trade down if cash is short, skips it if less than half would fit, and
   never sends an order the account cannot pay for. Skips are recorded; the chat gets at most one notice an hour.
@@ -106,4 +110,4 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
   strategy has an edge, and which ones to switch off.
 
 ## Tests
-`python -m unittest -v test_astra` - 118 offline tests (strategies, risk, brokers, backup, bot commands).
+`python -m unittest -v test_astra` - 120 offline tests (strategies, risk, brokers, backup, bot commands).

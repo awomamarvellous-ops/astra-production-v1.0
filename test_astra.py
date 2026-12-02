@@ -1326,6 +1326,38 @@ class AccountingCommands(unittest.TestCase):
         self.assertEqual(led.verify(conn, "simulation")[1], 0)
 
 
+class HistoryCommand(unittest.TestCase):
+    def test_history_marks_astra_fills_recorded_and_unrecorded_and_manual(self):
+        bot, api, conn, broker, _ = make_bot(env="demo")
+        client = broker.client
+        bot.init_accounting()
+        sig = Signal("BTC/USDT", "1h", 80, 100.0, 97.0, 106.0, 2.0, "t", "r", True, "", "pullback")
+        broker.open_position(sig, 10.0)                                  # recorded Astra buy
+        now = int(time.time() * 1000)
+        client.history.append({"orderId": "orphan", "link": "astra-lost", "side": "Buy", "qty": 7.0, "symbol": "BTC/USDT",
+                               "time": now + 5, "exec_id": "orphan-x", "price": 100.0})          # Astra order never saved
+        client.history.append({"orderId": "hand", "link": "", "side": "Buy", "qty": 3.0, "symbol": "BTC/USDT",
+                               "time": now + 9, "exec_id": "hand-x", "price": 100.0})            # placed in the Bybit app
+        send(bot, "/history BTC")
+        text = api.sent[-1]
+        self.assertIn("NOT in Astra's database", text)
+        self.assertIn("recorded in Astra's database", text)
+        self.assertIn("NOT placed by Astra", text)
+        self.assertIn("Astra bought 17", text)                          # 10 recorded + 7 orphan
+        self.assertIn("Other orders bought 3", text)
+        self.assertIn("Wallet holds", text)
+
+    def test_history_usage_empty_and_simulation(self):
+        bot, api, *_ = make_bot(env="demo")
+        send(bot, "/history")
+        self.assertIn("Use /history", api.sent[-1])
+        send(bot, "/history ETH 5")
+        self.assertIn("no fills", api.sent[-1])
+        bot2, api2, *_ = make_bot()
+        send(bot2, "/history BTC")
+        self.assertIn("only works in Bybit demo mode", api2.sent[-1])
+
+
 class BackupTests(unittest.TestCase):
     def test_backup_then_restore_on_fresh_disk(self):
         api = FakeAPI()

@@ -95,7 +95,8 @@ class DemoClient:
                                                           "startTime": start, "limit": 100})
         return [{"orderId": e.get("orderId"), "link": e.get("orderLinkId", ""), "side": e.get("side"),
                  "qty": float(e.get("execQty") or 0), "time": int(e.get("execTime") or 0),
-                 "exec_id": e.get("execId") or ""} for e in res.get("list", [])]
+                 "exec_id": e.get("execId") or "", "price": float(e.get("execPrice") or 0),
+                 "fee": float(e.get("execFee") or 0), "fee_coin": e.get("feeCurrency", "")} for e in res.get("list", [])]
 
     def apply_funds(self, coin, amount):
         return self._request("POST", "/v5/account/demo-apply-money",
