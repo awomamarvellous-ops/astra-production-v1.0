@@ -49,6 +49,8 @@ HELP = (
     "/auto on|off  /mode  /watchlist  /watch add SOL\n"
     "/strategy off breakout  /close SOL\n"
     "/account /equity /balances /pnl /fees /ledger /audit /funnel /accept\n"
+    "/tradable - how much Astra can trade right now\n"
+    "/baseline - show or correct the 'started with' amount\n"
     "/adopt - take over coins Astra bought but never recorded (/adopt confirm)\n"
     "/history DOGE - Bybit's own record of fills for a coin (who bought it, and is it recorded)\n"
     "/backup  /testtrade  /fund 10000\n"
@@ -389,6 +391,7 @@ class Bot:
             "/account": self.cmd_account, "/equity": self.cmd_equity, "/balances": self.cmd_balances, "/pnl": self.cmd_pnl,
             "/fees": self.cmd_fees, "/ledger": self.cmd_ledger, "/audit": self.cmd_audit, "/accept": self.cmd_accept,
             "/funnel": self.cmd_funnel, "/history": self.cmd_history, "/adopt": self.cmd_adopt,
+            "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
             "/confirmaccount": self.cmd_confirmaccount,
             "/backup": self.cmd_backup, "/fund": self.cmd_fund, "/testtrade": self.cmd_testtrade,
             "/stop": self.cmd_stop, "/resume": self.cmd_resume,
@@ -420,6 +423,9 @@ class Bot:
                   "🛡 Open risk  %s %.2f%% of %.1f%% max" % (bar(risk_pct / self.s.risk.max_open_risk_pct * 100), risk_pct,
                                                               self.s.risk.max_open_risk_pct),
                   "📊 Positions  %d of %d" % (s["open"], self.s.risk.maximum_open_trades)]
+        tl = self.tradable_line()
+        if tl:
+            lines.append(tl)
         regime = self.regime_line()
         if regime:
             lines.append(regime)
@@ -525,12 +531,54 @@ class Bot:
             return "Could not send the export: %s" % exc
         return "Export sent (%d KB). Read README.txt inside it: hypothetical outcomes and real trades are kept apart." % (len(data) // 1024 + 1)
 
+    def tradable_now(self):
+        """What Astra can actually put into a new trade right now: the smaller of free USDT and the exposure room."""
+        try:
+            free = self.broker.cash()
+        except ExchangeError:
+            return None
+        eq = self.equity()
+        room = eq * self.s.risk.max_exposure_pct / 100.0 - open_exposure(self.conn, self.env)
+        return {"tradable": max(0.0, min(room, free * 0.99)), "free": free, "room": max(0.0, room)}
+
+    def tradable_line(self):
+        t = self.tradable_now()
+        if t is None:
+            return None
+        why = "" if t["tradable"] >= t["free"] * 0.98 else " (limited by the %.0f%% exposure cap)" % self.s.risk.max_exposure_pct
+        return "💵 Tradable now  $%.2f - free USDT $%.2f, exposure room $%.2f%s" % (t["tradable"], t["free"], t["room"], why)
+
+    def cmd_tradable(self, a):
+        line = self.tradable_line()
+        return line or "Could not read the balance right now."
+
+    def cmd_baseline(self, a):
+        """The 'started with' amount every change is measured from. Set it if it was recorded late."""
+        if getattr(self.broker, "client", None) is None:
+            return "In simulation the starting balance is always $%.2f." % self.broker.start_equity()
+        current = self.broker.start_equity()
+        if not a:
+            return ("Started with $%.2f. If it was recorded after trading had already begun, the 'unexplained' figure is inflated by the "
+                    "difference. Set the true starting equity with /baseline 9991.10 (use the equity you saw right after funding)." % current)
+        try:
+            new = float(a[0])
+            if not (1.0 <= new <= 10_000_000):
+                raise ValueError
+        except ValueError:
+            return "Use /baseline 9991.10"
+        set_state(self.conn, "demo_start_equity", repr(new))
+        self.risk_event("baseline_changed", "from %.2f to %.2f by owner" % (current, new))
+        return "Started-with changed from $%.2f to $%.2f and logged in /audit. Reports now measure from the new figure." % (current, new)
+
     def menu_text(self):
         s = self.summary()
         risk_pct = s["risk"] / s["equity"] * 100 if s["equity"] > 0 else 0.0
         lines = ["%s ASTRA v%s · %s" % ("🔴" if self.halted() else "🟢", VERSION, self.broker.label), "━━━━━━━━━━━━━━━━━━",
                  "💰 $%.2f · change %s · %d of %d positions" % (s["equity"], _money(s["change"]), s["open"], self.s.risk.maximum_open_trades),
                  "🛡 Open risk %s %.2f%%" % (bar(risk_pct / self.s.risk.max_open_risk_pct * 100), risk_pct)]
+        tl = self.tradable_line()
+        if tl:
+            lines.append(tl)
         regime = self.regime_line()
         if regime:
             lines.append(regime)
@@ -986,14 +1034,25 @@ class Bot:
         n, bad = led.verify(self.conn, self.env)
         run = self.conn.execute("SELECT * FROM reconciliation_runs WHERE environment=? ORDER BY id DESC LIMIT 1", (self.env,)).fetchone()
         diffs = led.unexplained(self.conn, self.env, wallet) if led.has_opening(self.conn, self.env) else {}
-        return ("💼 Account summary (%s)\n━━━━━━━━━━━━━━━━━━\n"
-                "Equity $%.2f | started $%.2f | change %s\n"
-                "Assets held: %d | open trades: %d\n"
-                "Ledger: %d transactions, %d unbalanced %s\n"
-                "Wallet vs ledger: %s\nLast reconciliation: %s\nStill unexplained in equity: %s") % (
-            self.broker.label, b["exchange_equity"], b["baseline"], _money(b["change"]), len(b["rows"]), len(self.broker.open_trades()),
-            n, bad, "✅" if bad == 0 else "⛔", "all explained ✅" if not diffs else "%d difference(s), see /accept" % len(diffs),
-            ("%s (%s)" % (run["status"], run["ts"][5:16])) if run else "none yet", _money(b["unexplained"]))
+        real = [r for r in b["rows"] if (r.get("value") or 0) >= 1.0]
+        dust = [r for r in b["rows"] if (r.get("value") or 0) < 1.0]
+        held = "%d (%s)" % (len(real), ", ".join(r["asset"] for r in real))
+        if dust:
+            held += "; plus %d dust coin(s) worth $%.2f in total" % (len(dust), sum(r.get("value") or 0 for r in dust))
+        lines = ["💼 Account summary (%s)" % self.broker.label, "━━━━━━━━━━━━━━━━━━",
+                 "Equity $%.2f | started $%.2f | change %s" % (b["exchange_equity"], b["baseline"], _money(b["change"]))]
+        tl = self.tradable_line()
+        if tl:
+            lines.append(tl)
+        lines += ["Assets held: %s" % held, "Open trades: %d" % len(self.broker.open_trades()),
+                  "Ledger: %d transactions, %d unbalanced %s" % (n, bad, "✅" if bad == 0 else "⛔"),
+                  "Wallet vs ledger: %s" % ("all explained ✅" if not diffs else "%d difference(s), see /accept" % len(diffs)),
+                  "Last reconciliation: %s" % (("%s (%s)" % (run["status"], run["ts"][5:16])) if run else "none yet"),
+                  "Still unexplained in equity: %s" % _money(b["unexplained"])]
+        if abs(b["unexplained"]) >= 20:
+            lines.append("That is large. The usual cause is a 'started with' figure recorded after trading began: if you know the true "
+                         "starting equity, send /baseline <amount>. Part of it can also be Bybit valuing USDT slightly below $1.")
+        return "\n".join(lines)
 
     def cmd_strategies(self, a):
         base = self.broker.start_equity()
@@ -1096,7 +1155,8 @@ class Bot:
     # ---------- trading loop ----------
     def execute(self, sid, sig):
         eq = self.equity()
-        qty = position_size(eq, sig.entry, sig.stop_loss, self.s.risk.risk_per_trade_pct)
+        qty = position_size(eq, sig.entry, sig.stop_loss, self.s.risk.risk_per_trade_pct,
+                            fee_rate=0.001 if self.s.risk.fee_aware_sizing else 0.0)
         try:
             free = self.broker.cash()
         except ExchangeError as exc:
@@ -1133,9 +1193,12 @@ class Bot:
         self.set_signal_status(sid, "executed")
         t = self.conn.execute("SELECT * FROM trades WHERE id=?", (tid,)).fetchone()
         self.say("ORDER FILLED: %s [%s]\nQty %.6g at %.6g (fees $%.4f)\nStop-loss ARMED at %.6g | Take-profit ARMED at %.6g\n"
-                 "Both are watched by Astra every minute (not resting orders on the exchange).\nRisk $%.2f | Score %.0f: %s" % (
+                 "Both are watched by Astra every minute (not resting orders on the exchange).\nPlanned loss at the stop $%.2f before fees; about $%.2f with fees. "
+                 "It can be larger if the price jumps past the stop before Astra's next check.\nScore %.0f: %s" % (
                      sig.symbol, sig.strategy, t["qty"], t["entry_price"], t["fees"], sig.stop_loss, sig.take_profit,
-                     t["qty"] * (t["entry_price"] - t["stop_loss"]), sig.score, sig.reasoning))
+                     t["qty"] * (t["entry_price"] - t["stop_loss"]),
+                     t["qty"] * (t["entry_price"] - t["stop_loss"]) + 0.001 * t["qty"] * (t["entry_price"] + t["stop_loss"]),
+                     sig.score, sig.reasoning))
         self.backup_now("trade opened")
 
     def tick(self):

@@ -2,8 +2,8 @@
 from astra_db import get_state
 
 
-def position_size(equity, entry, stop, risk_pct, max_alloc_pct=40.0):
-    risk_per_unit = entry - stop
+def position_size(equity, entry, stop, risk_pct, max_alloc_pct=40.0, fee_rate=0.0):
+    risk_per_unit = entry - stop + fee_rate * (entry + stop)          # the loss per coin if the stop is hit, fees included
     if risk_per_unit <= 0 or entry <= 0:
         return 0.0
     qty = (equity * risk_pct / 100.0) / risk_per_unit

@@ -1,4 +1,4 @@
-# ASTRA v1.3.2 - Accounting & Cash-Aware Edition (demo only)
+# ASTRA v1.3.3 - Accounting & Cash-Aware Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,17 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.3.2 adds
+## What v1.3.3 adds
+- **Tradable now** (`/tradable`, also in /status, /account, /menu): the smaller of free USDT and the room left under the
+  80% exposure cap - the amount Astra can actually put into a new trade.
+- **Fee-aware sizing** (`fee_aware_sizing`, on by default): the planned loss at the stop now INCLUDES round-trip fees, so
+  a stop-out lands near the 0.5% budget instead of above it. Order messages show the planned loss before and after fees.
+  A real loss can still exceed it if the price jumps past the stop before Astra's next one-minute check.
+- **`/baseline`**: shows or corrects the 'started with' amount. A figure recorded after trading began inflates the
+  'unexplained' number; the change is logged in /audit.
+- `/account` separates real holdings from dust coins worth cents.
+
+## What v1.3.2 added
 - **Lost-fill fix.** Astra now waits about 40 seconds for a fill (it used to give up after about 10), falls back to Bybit's
   order summary, and looks orders up in the order history too. If a fill still cannot be confirmed, the order is kept as
   *pending*: Astra keeps checking, records it by itself when Bybit shows it, and resumes trading. A pending sell is never
@@ -119,4 +129,4 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
   strategy has an edge, and which ones to switch off.
 
 ## Tests
-`python -m unittest -v test_astra` - 126 offline tests (strategies, risk, brokers, backup, bot commands).
+`python -m unittest -v test_astra` - 131 offline tests (strategies, risk, brokers, backup, bot commands).

@@ -1459,6 +1459,58 @@ class RecoveryAndAdoption(unittest.TestCase):
         self.assertEqual((execs[0]["qty"], execs[0]["fee_coin"]), (5.0, "BTC"))
 
 
+class ClarityAndFeeAware(unittest.TestCase):
+    def test_fee_aware_size_makes_the_loss_at_the_stop_match_the_risk_budget(self):
+        qty = position_size(10000, 100.0, 98.0, 0.5, fee_rate=0.001)
+        loss_at_stop = qty * (100.0 - 98.0) + 0.001 * qty * (100.0 + 98.0)
+        self.assertAlmostEqual(loss_at_stop, 50.0, places=6)           # price move plus both fees = exactly the 0.5% budget
+        self.assertLess(qty, position_size(10000, 100.0, 98.0, 0.5))
+
+    def test_tradable_now_is_free_cash_or_the_exposure_room(self):
+        client = FakeDemoClient()
+        client.holdings["USDT"] = 900.0
+        bot, api, conn, broker, _ = make_bot(env="demo", client=client)
+        send(bot, "/tradable")
+        self.assertIn("Tradable now  $891.00", api.sent[-1])             # 99% of the free USDT
+        send(bot, "/status")
+        self.assertIn("Tradable now", api.sent[-1])
+        send(bot, "/menu")
+        self.assertIn("Tradable now", api.sent[-1])
+
+    def test_exposure_cap_can_be_the_limit(self):
+        client = FakeDemoClient()
+        client.holdings["USDT"] = 40000.0
+        bot, api, conn, broker, _ = make_bot(env="demo", client=client)
+        conn.execute("INSERT INTO trades(symbol, environment, strategy_version, side, qty, entry_price, stop_loss, take_profit, status) "
+                     "VALUES('X/USDT','exchange_demo','t','buy',390,100,90,120,'open')")
+        conn.commit()                                                    # $39,000 already in trades against a $50,000 account
+        send(bot, "/tradable")
+        self.assertIn("exposure cap", api.sent[-1])
+
+    def test_account_separates_real_holdings_from_dust(self):
+        client = FakeDemoClient()
+        client.holdings.update({"DOGE": 1000.0, "BTC": 2e-06})
+        bot, api, conn, broker, _ = make_bot(env="demo", client=client)
+        send(bot, "/account")
+        text = api.sent[-1]
+        self.assertIn("dust coin(s)", text)
+        self.assertIn("Tradable now", text)
+
+    def test_baseline_can_be_shown_corrected_and_is_audited(self):
+        bot, api, conn, broker, _ = make_bot(env="demo")
+        send(bot, "/baseline")
+        self.assertIn("Started with", api.sent[-1])
+        send(bot, "/baseline abc")
+        self.assertIn("Use /baseline", api.sent[-1])
+        send(bot, "/baseline 9991.10")
+        self.assertIn("9991.10", api.sent[-1])
+        self.assertAlmostEqual(broker.start_equity(), 9991.10)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM risk_events WHERE kind='baseline_changed'").fetchone()[0], 1)
+        bot2, api2, *_ = make_bot()
+        send(bot2, "/baseline 5")
+        self.assertIn("simulation", api2.sent[-1])
+
+
 class BackupTests(unittest.TestCase):
     def test_backup_then_restore_on_fresh_disk(self):
         api = FakeAPI()
