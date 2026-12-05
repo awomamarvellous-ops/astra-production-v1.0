@@ -80,13 +80,16 @@ def verify(conn, env=None):
     return len(rows), sum(1 for r in rows if abs(r["s"]) > 1e-6 * max(1.0, r["a"]))
 
 
-def unexplained(conn, env, wallet):
+def unexplained(conn, env, wallet, prices=None, min_usd=0.50):
     """wallet - ledger, per asset, where they disagree beyond rounding. Positive = wallet has MORE than recorded."""
     led = balances(conn, env)
     out = {}
     for asset in set(led) | {a for a, q in wallet.items() if abs(q) > 1e-12}:
         w, l = wallet.get(asset, 0.0), led.get(asset, 0.0)
         if abs(w - l) > max(1e-9, 1e-5 * max(abs(w), abs(l))):
+            price = 1.0 if asset in STABLES else (prices or {}).get(asset)
+            if price is not None and abs(w - l) * price < min_usd:
+                continue                      # worth under 50 cents: rounding noise, not a real difference
             out[asset] = w - l
     return out
 

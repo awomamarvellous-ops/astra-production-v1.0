@@ -1,4 +1,4 @@
-# ASTRA v1.4.0 - Market Intelligence Edition (demo only)
+# ASTRA v1.4.1 - Market Intelligence Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,11 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.4.0 adds
+## What v1.4.1 fixes
+- A wallet-vs-ledger difference worth under 50 cents (for example 3 billionths of a BTC) is rounding noise and no longer
+  triggers a notice or shows up in `/accept`.
+
+## What v1.4.0 added
 - **`/screen`**: ranks Bybit spot USDT markets by 24h turnover with tight spreads, from Bybit's OWN data (stablecoins, leveraged
   tokens and non-trading pairs excluded). A snapshot, not a recommendation.
 - **Shadow coins** (`/shadow add HYPE`): watched and recorded like any coin (decisions, signals, hypothetical outcomes) but
@@ -142,4 +146,4 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
   strategy has an edge, and which ones to switch off.
 
 ## Tests
-`python -m unittest -v test_astra` - 142 offline tests (strategies, risk, brokers, backup, bot commands).
+`python -m unittest -v test_astra` - 144 offline tests (strategies, risk, brokers, backup, bot commands).

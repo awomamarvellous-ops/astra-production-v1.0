@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = "1.4.0"
+VERSION = "1.4.1"
 ALLOWED_ENVIRONMENTS = ("simulation", "exchange_demo")
 ALLOWED_MODES = ("manual", "auto")
 

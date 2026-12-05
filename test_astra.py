@@ -1665,6 +1665,30 @@ def astra_config_version():
     return VERSION
 
 
+class DustIsNotADifference(unittest.TestCase):
+    def test_a_few_billionths_of_a_coin_is_ignored_but_real_amounts_are_not(self):
+        conn = connect(":memory:")
+        led.post_opening(conn, "e", {"BTC": (2.607e-06, 0.15), "USDT": (100.0, 100.0)})
+        wallet = {"BTC": 2.61e-06, "USDT": 100.0}
+        self.assertIn("BTC", led.unexplained(conn, "e", wallet))                          # old behaviour without prices
+        self.assertEqual(led.unexplained(conn, "e", wallet, {"BTC": 59000.0}), {})         # worth $0.0002: noise
+        self.assertIn("BTC", led.unexplained(conn, "e", {"BTC": 0.001, "USDT": 100.0}, {"BTC": 59000.0}))   # $59 is real
+        self.assertIn("USDT", led.unexplained(conn, "e", {"BTC": 2.607e-06, "USDT": 101.0}, {"BTC": 59000.0}))
+        self.assertEqual(led.unexplained(conn, "e", {"BTC": 2.607e-06, "USDT": 100.2}, {"BTC": 59000.0}), {})   # 20 cents
+
+    def test_reconcile_account_and_accept_stay_quiet_about_dust(self):
+        bot, api, conn, broker, _ = make_bot(env="demo")
+        client = broker.client
+        bot.init_accounting()
+        client.holdings["BTC"] = 3e-09                                   # appears in the wallet only, worth nothing
+        issues = reconcile(conn, client, "exchange_demo", ["BTC/USDT"], {"BTC/USDT": 59000.0})[0]
+        self.assertEqual(issues, [])
+        send(bot, "/accept")
+        self.assertIn("Nothing to accept", api.sent[-1])
+        send(bot, "/account")
+        self.assertIn("all explained", api.sent[-1])
+
+
 class BackupTests(unittest.TestCase):
     def test_backup_then_restore_on_fresh_disk(self):
         api = FakeAPI()

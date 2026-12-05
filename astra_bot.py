@@ -1039,7 +1039,7 @@ class Bot:
         if self.guard is None:
             return "Simulation mode: the ledger is Astra's own, so there is nothing to accept."
         wallet, prices = self.wallet_view()
-        diffs = led.unexplained(self.conn, self.env, wallet)
+        diffs = led.unexplained(self.conn, self.env, wallet, prices)
         if not diffs:
             return "Nothing to accept: the ledger already matches the wallet."
         if not a or a[0].lower() != "confirm":
@@ -1168,7 +1168,7 @@ class Bot:
         b, wallet = self._books()
         n, bad = led.verify(self.conn, self.env)
         run = self.conn.execute("SELECT * FROM reconciliation_runs WHERE environment=? ORDER BY id DESC LIMIT 1", (self.env,)).fetchone()
-        diffs = led.unexplained(self.conn, self.env, wallet) if led.has_opening(self.conn, self.env) else {}
+        diffs = led.unexplained(self.conn, self.env, wallet, self.asset_prices(list(wallet))) if led.has_opening(self.conn, self.env) else {}
         real = [r for r in b["rows"] if (r.get("value") or 0) >= 1.0]
         dust = [r for r in b["rows"] if (r.get("value") or 0) < 1.0]
         held = "%d (%s)" % (len(real), ", ".join(r["asset"] for r in real))

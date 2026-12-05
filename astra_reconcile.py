@@ -42,7 +42,8 @@ def reconcile(conn, client, environment, symbols, prices):
 
     # the ledger must explain every coin and every dollar in the wallet (owner-approved adjustments count as explained)
     if led.has_opening(conn, environment):
-        for asset, d in sorted(led.unexplained(conn, environment, wallet).items()):
+        asset_price = {s.split("/")[0]: p for s, p in prices.items() if p}
+        for asset, d in sorted(led.unexplained(conn, environment, wallet, asset_price).items()):
             if d < 0 and asset in tracked:
                 continue          # a shortfall on an open trade is already reported above
             issues.append(Issue("WARNING", "%s: wallet holds %.6g but Astra's ledger says %.6g (difference %+.6g). Not explained by "
