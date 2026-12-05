@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import astra_accounting
 import astra_adopt
 import astra_charts
+import astra_universe
 import astra_ledger as led
 from astra_brokers import FillUncertain
 from astra_config import VERSION
@@ -50,6 +51,11 @@ HELP = (
     "/strategy off breakout  /close SOL\n"
     "/account /equity /balances /pnl /fees /ledger /audit /funnel /accept\n"
     "/tradable - how much Astra can trade right now\n"
+    "/screen - best Bybit spot markets by turnover and spread (Bybit data only)\n"
+    "/shadow add HYPE | remove | list - watch a coin without ever trading it\n"
+    "/coin LINK 4000 - order-book depth and slippage for a $ order\n"
+    "/execution - fills, slippage, fees and rejects\n"
+    "/incidents - restarts, stops, mismatches and other events\n"
     "/baseline - show or correct the 'started with' amount\n"
     "/adopt - take over coins Astra bought but never recorded (/adopt confirm)\n"
     "/history DOGE - Bybit's own record of fills for a coin (who bought it, and is it recorded)\n"
@@ -84,6 +90,8 @@ class Bot:
         self.fail_ticks = 0
         self.conn_alerted = False
         self.last_outcomes = 0.0
+        if get_state(conn, "last_daily_audit") is None:
+            set_state(conn, "last_daily_audit", _today())
         self._btc = None
         self._limited = {}
         record_model_version(conn, settings)
@@ -116,6 +124,25 @@ class Bot:
             self.api.call("sendMessage", **params)
         except ExchangeError as exc:
             log.warning("could not send message: %s", exc)
+
+    def shadow_list(self):
+        return [x for x in get_state(self.conn, "shadow", "").split(",") if x]
+
+    def receipt(self, sid, sig, passed, note, qty=None, free=None, eq=None, scaled=False):
+        """A saved record of why an order was allowed or refused: who proposed it, the numbers, the limits, the data source."""
+        try:
+            r = self.s.risk
+            detail = {"app_version": VERSION, "strategy_version": self.s.strategy.version, "score": sig.score, "entry": sig.entry,
+                      "stop": sig.stop_loss, "target": sig.take_profit, "qty": qty, "notional": qty * sig.entry if qty else None,
+                      "free_cash": free, "equity": eq, "scaled_to_cash": scaled, "reasoning": sig.reasoning, "note": note,
+                      "limits": {"risk_per_trade_pct": r.risk_per_trade_pct, "max_open_risk_pct": r.max_open_risk_pct,
+                                 "daily_loss_limit_pct": r.daily_loss_limit_pct, "max_exposure_pct": r.max_exposure_pct}}
+            self.conn.execute("INSERT INTO decision_receipts(environment, signal_id, symbol, strategy, passed, price_source, detail) "
+                              "VALUES(?,?,?,?,?,?,?)", (self.env, sid, sig.symbol, sig.strategy, 1 if passed else 0,
+                                                       getattr(self.market, "source", "n/a"), json.dumps(detail)))
+            self.conn.commit()
+        except Exception:
+            log.error("could not save receipt:\n%s", traceback.format_exc())
 
     def risk_event(self, kind, detail, symbol=None):
         try:
@@ -392,6 +419,8 @@ class Bot:
             "/fees": self.cmd_fees, "/ledger": self.cmd_ledger, "/audit": self.cmd_audit, "/accept": self.cmd_accept,
             "/funnel": self.cmd_funnel, "/history": self.cmd_history, "/adopt": self.cmd_adopt,
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
+            "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
+            "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
             "/backup": self.cmd_backup, "/fund": self.cmd_fund, "/testtrade": self.cmd_testtrade,
             "/stop": self.cmd_stop, "/resume": self.cmd_resume,
@@ -547,6 +576,112 @@ class Bot:
             return None
         why = "" if t["tradable"] >= t["free"] * 0.98 else " (limited by the %.0f%% exposure cap)" % self.s.risk.max_exposure_pct
         return "💵 Tradable now  $%.2f - free USDT $%.2f, exposure room $%.2f%s" % (t["tradable"], t["free"], t["room"], why)
+
+    def cmd_screen(self, a):
+        try:
+            rows, seen = astra_universe.screen()
+        except ExchangeError as exc:
+            return "Could not read Bybit's market data: %s" % exc
+        watched, shadow = set(self.watchlist()), set(self.shadow_list())
+        out = ["🌐 Bybit spot, ranked by 24h turnover (USDT), spread under 0.10%%, from %d tradable USDT markets" % seen, ""]
+        for r in rows:
+            tag = "trading" if r["symbol"] in watched else "shadow" if r["symbol"] in shadow else "new"
+            out.append("%-10s $%7.1fM  spread %.3f%%  [%s]" % (r["symbol"].split("/")[0], r["turnover"] / 1e6, r["spread_pct"], tag))
+        out.append("\nThis is today's snapshot only. Add a candidate with /shadow add NAME, check its depth with /coin NAME, "
+                   "and promote it to trading only after weeks of liquidity and signal data.")
+        return "\n".join(out)
+
+    def cmd_shadow(self, a):
+        cur = self.shadow_list()
+        if not a or a[0].lower() == "list":
+            return "Shadow coins (watched and recorded, never traded): " + (", ".join(cur) or "none")
+        if len(a) < 2 or a[0].lower() not in ("add", "remove"):
+            return "Use /shadow add HYPE, /shadow remove HYPE or /shadow list"
+        sym = _norm(a[1])
+        if a[0].lower() == "add":
+            if sym in self.watchlist():
+                return "%s is already a trading coin." % sym
+            try:
+                ok, why = astra_universe.instrument_ok(sym)
+            except ExchangeError as exc:
+                return "Could not check %s on Bybit: %s" % (sym, exc)
+            if not ok:
+                return "Not added: " + why
+            if sym not in cur:
+                cur.append(sym)
+        else:
+            cur = [x for x in cur if x != sym]
+        set_state(self.conn, "shadow", ",".join(cur))
+        return "Shadow coins: " + (", ".join(cur) or "none")
+
+    def cmd_coin(self, a):
+        if not a:
+            return "Use /coin LINK or /coin LINK 4000 (the order size in USDT)."
+        sym = _norm(a[0])
+        usd = float(a[1]) if len(a) > 1 and a[1].replace(".", "", 1).isdigit() else 4000.0
+        try:
+            b = astra_universe.book_slippage(sym, usd)
+        except ExchangeError as exc:
+            return "Could not read the order book for %s: %s" % (sym, exc)
+        verdict = "fits easily" if b["complete"] and b["slippage_pct"] < 0.05 else \
+            "costly: slippage is above 0.05%" if b["complete"] else "the book is too thin for this size"
+        return ("📚 %s order book\nBest bid %.6g | best ask %.6g | spread %.3f%%\nA $%.0f market buy would average %.6g "
+                "(slippage %.3f%%) and %s.\nAsk depth within 1%%: $%.0f\nA snapshot, not a promise: displayed depth can be cancelled." % (
+                    sym, b["best_bid"], b["best_ask"], b["spread_pct"], usd, b["avg_price"], b["slippage_pct"], verdict, b["depth_1pct_usd"]))
+
+    def cmd_execution(self, a):
+        rows = self.conn.execute("SELECT * FROM execution_orders WHERE environment=?", (self.env,)).fetchall()
+        if not rows:
+            return "No orders recorded yet."
+        filled = [r for r in rows if r["status"] in ("filled", "partial")]
+        slips = sorted(r["slippage_pct"] for r in filled if r["slippage_pct"] is not None)
+        lat = [r["latency_ms"] for r in filled if r["latency_ms"]]
+        notional = sum((r["filled_qty"] or 0) * (r["avg_price"] or 0) for r in filled)
+        fees = sum(r["fee"] or 0 for r in filled)
+        p95 = slips[int(0.95 * (len(slips) - 1))] if slips else 0.0
+        count = lambda s: sum(1 for r in rows if r["status"] == s)
+        return ("⚙ Execution quality (%s)\nOrders %d: filled %d, partial %d, rejected %d, unconfirmed %d\n"
+                "Slippage vs expected price: average %+.3f%%, 95th percentile %+.3f%%, worst %+.3f%% (positive = worse for you)\n"
+                "Fees $%.2f on $%.0f traded (%.3f%%)\nAverage fill time %s") % (
+            self.broker.label, len(rows), count("filled"), count("partial"), count("rejected"), count("uncertain"),
+            sum(slips) / len(slips) if slips else 0.0, p95, max(slips) if slips else 0.0, fees, notional,
+            fees / notional * 100 if notional else 0.0, ("%.1f s" % (sum(lat) / len(lat) / 1000)) if lat else "n/a")
+
+    def cmd_incidents(self, a):
+        rows = self.conn.execute("SELECT created_at, kind, symbol, detail FROM risk_events WHERE environment=? OR environment IS NULL "
+                                 "ORDER BY id DESC LIMIT 15", (self.env,)).fetchall()
+        if not rows:
+            return "No incidents recorded."
+        return "🧯 Latest incidents (newest first)\n" + "\n".join(
+            "%s %s%s: %s" % (r["created_at"][5:16], r["kind"], (" " + r["symbol"]) if r["symbol"] else "", (r["detail"] or "")[:110]) for r in rows)
+
+    def maybe_daily_audit(self):
+        now = datetime.now(timezone.utc)
+        if now.hour * 60 + now.minute < 5 or get_state(self.conn, "last_daily_audit") == _today():
+            return
+        set_state(self.conn, "last_daily_audit", _today())
+        try:
+            self.say(self.daily_audit_text())
+        except Exception:
+            log.error("daily audit failed:\n%s", traceback.format_exc())
+
+    def daily_audit_text(self):
+        q = lambda sql, *args: self.conn.execute(sql, args).fetchone()[0]
+        day = "date('now','-1 day')"
+        opened = q("SELECT COUNT(*) FROM trades WHERE environment=? AND date(opened_at)=" + day, self.env)
+        closed = q("SELECT COUNT(*) FROM trades WHERE environment=? AND status='closed' AND date(closed_at)=" + day, self.env)
+        pnl = q("SELECT COALESCE(SUM(pnl),0) FROM trades WHERE environment=? AND status='closed' AND date(closed_at)=" + day, self.env)
+        events = self.conn.execute("SELECT kind, COUNT(*) c FROM risk_events WHERE environment=? AND date(created_at)=" + day + " GROUP BY kind",
+                                   (self.env,)).fetchall()
+        n, bad = led.verify(self.conn, self.env)
+        run = self.conn.execute("SELECT status, ts FROM reconciliation_runs WHERE environment=? ORDER BY id DESC LIMIT 1", (self.env,)).fetchone()
+        s = self.summary()
+        return ("📋 Daily audit - yesterday (UTC)\nEquity $%.2f | change since start %s | open trades %d\nOpened %d, closed %d, realised %s\n"
+                "Risk events: %s\nLedger: %d transactions, %d unbalanced | last reconciliation: %s\nPending orders: %d\n"
+                "Details: /account, /execution, /incidents") % (
+            s["equity"], _money(s["change"]), s["open"], opened, closed, _money(pnl),
+            ", ".join("%s x%d" % (e["kind"], e["c"]) for e in events) or "none", n, bad,
+            ("%s (%s)" % (run["status"], run["ts"][5:16])) if run else "none yet", len(self.pending()))
 
     def cmd_tradable(self, a):
         line = self.tradable_line()
@@ -1164,17 +1299,20 @@ class Bot:
             return self.say_limited("cashread", "Skipped %s: could not read the free balance (%s)." % (sig.symbol, exc))
         qty, fit = fit_size(self.conn, self.s, eq, free, sig.entry, qty, self.env)
         if qty <= 0:
+            self.receipt(sid, sig, False, fit, free=free, eq=eq)
             self.set_signal_status(sid, "rejected", fit)
             self.risk_event("insufficient_cash", fit, sig.symbol)
             return self.say_limited("nocash", "Skipped %s: %s. Further cash-related skips are recorded but not repeated for the "
                                               "next hour." % (sig.symbol, fit))
         ok, why = can_open(self.conn, self.s, eq, sig.symbol, self.env, new_risk=qty * (sig.entry - sig.stop_loss))
         if not ok:
+            self.receipt(sid, sig, False, why, qty=qty, free=free, eq=eq)
             self.set_signal_status(sid, "rejected", why)
             self.risk_event("trade_blocked", why, sig.symbol)
             if "daily loss" in why:
                 self.check_daily_limit(eq)
             return self.say("Skipped %s: %s." % (sig.symbol, why))
+        self.receipt(sid, sig, True, "all pre-trade checks passed", qty=qty, free=free, eq=eq, scaled=bool(fit))
         self.say("ORDER SUBMITTED: BUY about %.6g %s at market [%s] (%s)%s" % (
             qty, sig.symbol.split("/")[0], sig.strategy, self.broker.label, (" - " + fit) if fit else ""))
         try:
@@ -1210,8 +1348,12 @@ class Bot:
             self.recover_pending()
         except Exception:
             log.error("pending recovery failed:\n%s", traceback.format_exc())
-        for sym in self.watchlist():
+        wl = self.watchlist()
+        for sym, shadow in [(s, False) for s in wl] + [(s, True) for s in self.shadow_list() if s not in wl]:
             try:
+                if shadow:
+                    self.scan(sym, shadow=True)               # records decisions and signals, never places an order
+                    continue
                 self.check_exits(sym)
                 if not self.halted():
                     self.scan(sym)
@@ -1243,6 +1385,7 @@ class Bot:
             if time.time() - self.last_reconcile >= RECONCILE_EVERY and self.guard.state != "unreachable":
                 self.run_reconcile(auto=True)
         self.snapshot()
+        self.maybe_daily_audit()
         if self.backup.due():
             self.backup_now("scheduled")
 
@@ -1264,10 +1407,17 @@ class Bot:
                 self.backup_now("trade closed")
                 return
 
-    def scan(self, sym):
+    def scan(self, sym, shadow=False):
         recent = self.market.get_candles(sym, "1h", 3)
         if len(recent) < 2:
             return
+        last_open = recent[-2]["time"]
+        if last_open > 1e12:                                 # real exchange timestamps (milliseconds)
+            age_min = (time.time() * 1000 - (last_open + 3_600_000)) / 60000.0
+            if age_min > 95:                                 # the newest finished 1h candle should be under ~35 minutes old
+                self.risk_event("stale_data", "%s: newest closed candle is %.0f minutes old" % (sym, age_min), sym)
+                return self.say_limited("stale", "Market data for %s looks stale (newest closed candle is %.0f minutes old). "
+                                                         "Astra will not trade on stale data (one notice an hour; every case is in /incidents)." % (sym, age_min))
         closed_time = str(recent[-2]["time"])          # the last FINISHED candle
         key = "last_candle_" + sym
         if get_state(self.conn, key) == closed_time:
@@ -1294,6 +1444,14 @@ class Bot:
             except Exception:
                 log.error("strategy %s failed:\n%s", sname, traceback.format_exc())
         accepted = [r for r in results if r.accepted]
+        if shadow:
+            best = max(accepted, key=lambda r: r.score) if accepted else None
+            for r in results:
+                if r is best:
+                    self.record_signal(r, "shadow", "shadow coin: no order is ever placed", did)
+                else:
+                    self.record_signal(r, "rejected", r.reject_reason or "a stronger signal was chosen", did)
+            return
         if not accepted:
             for r in results:
                 self.record_signal(r, "rejected", r.reject_reason, did)
@@ -1302,6 +1460,10 @@ class Bot:
         for r in results:
             if r is not sig:
                 self.record_signal(r, "rejected", r.reject_reason or "a stronger signal was chosen", did)
+        if self.env == "exchange_demo" and getattr(self.market, "source", "bybit") not in ("bybit", "bybit-alt"):
+            self.record_signal(sig, "rejected", "market data is not from Bybit right now (%s)" % self.market.source, did)
+            self.risk_event("non_bybit_data", "source %s" % self.market.source, sym)
+            return
         shift = self.market.get_price(sym) - sig.entry
         sig.entry += shift
         sig.stop_loss += shift

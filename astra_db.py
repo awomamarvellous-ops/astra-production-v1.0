@@ -139,6 +139,15 @@ CREATE TABLE IF NOT EXISTS account_adjustments (
 );
 """
 
+SCHEMA += """
+CREATE TABLE IF NOT EXISTS decision_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL DEFAULT (datetime('now')),
+    environment TEXT, signal_id INTEGER, symbol TEXT, strategy TEXT,
+    passed INTEGER, price_source TEXT, detail TEXT
+);
+"""
+
 
 def connect(db_path):
     folder = os.path.dirname(db_path)

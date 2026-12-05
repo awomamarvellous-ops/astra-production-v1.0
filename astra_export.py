@@ -32,6 +32,7 @@ def build_export(conn):
         "orders.csv": "SELECT * FROM execution_orders ORDER BY id",
         "risk_events.csv": "SELECT * FROM risk_events ORDER BY id",
         "portfolio.csv": "SELECT * FROM portfolio_snapshots ORDER BY id",
+        "receipts.csv": "SELECT * FROM decision_receipts ORDER BY id",
     }
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:

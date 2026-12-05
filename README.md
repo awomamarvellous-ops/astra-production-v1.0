@@ -1,4 +1,4 @@
-# ASTRA v1.3.3 - Accounting & Cash-Aware Edition (demo only)
+# ASTRA v1.4.0 - Market Intelligence Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,20 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.3.3 adds
+## What v1.4.0 adds
+- **`/screen`**: ranks Bybit spot USDT markets by 24h turnover with tight spreads, from Bybit's OWN data (stablecoins, leveraged
+  tokens and non-trading pairs excluded). A snapshot, not a recommendation.
+- **Shadow coins** (`/shadow add HYPE`): watched and recorded like any coin (decisions, signals, hypothetical outcomes) but
+  NEVER traded. Promote a coin to trading only after weeks of data. Existing trading coins are unchanged.
+- **`/coin LINK 4000`**: walks Bybit's order book for a $ order and reports spread, slippage and depth.
+- **Data-freshness gate**: no decision if the newest finished 1h candle is over about 95 minutes old.
+- **Bybit-only execution data**: with a Bybit demo account, signals are refused while prices come from the fallback exchange.
+- **Decision receipt** for every order decision (passed or refused): strategy, numbers, limits, data source, code version.
+  Included in `/export` as receipts.csv.
+- **`/execution`** (slippage, fees, fill time, rejects), **`/incidents`** (restarts, stops, mismatches) and a **daily audit**
+  message each morning (UTC).
+
+## What v1.3.3 added
 - **Tradable now** (`/tradable`, also in /status, /account, /menu): the smaller of free USDT and the room left under the
   80% exposure cap - the amount Astra can actually put into a new trade.
 - **Fee-aware sizing** (`fee_aware_sizing`, on by default): the planned loss at the stop now INCLUDES round-trip fees, so
@@ -129,4 +142,4 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
   strategy has an edge, and which ones to switch off.
 
 ## Tests
-`python -m unittest -v test_astra` - 131 offline tests (strategies, risk, brokers, backup, bot commands).
+`python -m unittest -v test_astra` - 142 offline tests (strategies, risk, brokers, backup, bot commands).

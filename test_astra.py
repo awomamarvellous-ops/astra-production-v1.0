@@ -15,10 +15,13 @@ from astra_brokers import DemoBroker, FillUncertain, SimBroker, floor_to_step, f
 from astra_config import ConfigError, load_settings
 from astra_db import connect, get_state, set_state
 import io
+import json
 from datetime import datetime, timezone
 import zipfile
 
 import astra_accounting
+import astra_universe
+from unittest import mock
 import astra_adopt
 import astra_charts
 import astra_ledger as led
@@ -1509,6 +1512,157 @@ class ClarityAndFeeAware(unittest.TestCase):
         bot2, api2, *_ = make_bot()
         send(bot2, "/baseline 5")
         self.assertIn("simulation", api2.sent[-1])
+
+
+def retime(candles, last_close_age_minutes):
+    """Gives candles real millisecond timestamps so that the newest finished one closed this many minutes ago."""
+    last_open = int(time.time() * 1000 - last_close_age_minutes * 60000 - 3_600_000)
+    for i, c in enumerate(candles):
+        c["time"] = last_open - (len(candles) - 1 - i) * 3_600_000
+    return candles
+
+
+class UniverseAndGates(unittest.TestCase):
+    def test_order_book_walk_gives_average_price_and_slippage(self):
+        avg, slip, filled = astra_universe.simulate_buy([(100.0, 1.0), (101.0, 1.0), (102.0, 10.0)], 150.0)
+        self.assertAlmostEqual(filled, 150.0)
+        self.assertAlmostEqual(avg, 150.0 / (1.0 + 50.0 / 101.0), places=6)
+        self.assertAlmostEqual(slip, (avg - 100.0) / 100.0 * 100, places=6)
+        self.assertEqual(astra_universe.simulate_buy([], 100.0), (0.0, 0.0, 0.0))
+
+    def test_screen_keeps_only_liquid_tight_tradable_usdt_markets(self):
+        def fake(path, params):
+            if "tickers" in path:
+                def tk(sym, bid, ask, turn):
+                    return {"symbol": sym, "bid1Price": str(bid), "ask1Price": str(ask), "turnover24h": str(turn)}
+                return {"list": [tk("BTCUSDT", 100.00, 100.01, 9e8), tk("HYPEUSDT", 30.00, 30.003, 2.8e7), tk("USDCUSDT", 1.0, 1.0001, 5e9),
+                                 tk("BTC3LUSDT", 5.0, 5.001, 9e7), tk("WIDEUSDT", 10.0, 10.2, 9e7), tk("LOWUSDT", 1.0, 1.0002, 1e6),
+                                 tk("SUSPUSDT", 2.0, 2.0002, 9e7)]}
+            ins = lambda sym, base, status="Trading": {"symbol": sym, "baseCoin": base, "quoteCoin": "USDT", "status": status}
+            return {"list": [ins("BTCUSDT", "BTC"), ins("HYPEUSDT", "HYPE"), ins("USDCUSDT", "USDC"), ins("BTC3LUSDT", "BTC3L"),
+                             ins("WIDEUSDT", "WIDE"), ins("LOWUSDT", "LOW"), ins("SUSPUSDT", "SUSP", "PreLaunch")]}
+        with mock.patch.object(astra_universe, "bybit_public", fake):
+            rows, seen = astra_universe.screen()
+        self.assertEqual([r["symbol"] for r in rows], ["BTC/USDT", "HYPE/USDT"])
+        self.assertEqual(seen, 4)                                      # stablecoin, leveraged token and non-trading pair never counted
+
+    def test_shadow_commands_validate_against_bybit(self):
+        bot, api, conn, *_ = make_bot()
+        ok = lambda sym: (sym != "FAKE/USDT", "Bybit has no spot market called FAKE/USDT")
+        with mock.patch.object(astra_universe, "instrument_ok", ok):
+            send(bot, "/shadow add hype")
+            send(bot, "/shadow add FAKE")
+            self.assertIn("Not added", api.sent[-1])
+            send(bot, "/shadow add BTC")
+            self.assertIn("already a trading coin", api.sent[-1])
+        send(bot, "/shadow list")
+        self.assertIn("HYPE/USDT", api.sent[-1])
+        send(bot, "/shadow remove HYPE")
+        self.assertEqual(bot.shadow_list(), [])
+
+    def test_shadow_coin_is_recorded_but_never_traded(self):
+        bot, api, conn, broker, _ = make_bot()
+        set_state(conn, "watchlist", "")
+        set_state(conn, "shadow", "HYPE/USDT")
+        send(bot, "/auto on")
+        bot.tick()
+        self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM decision_points WHERE symbol='HYPE/USDT'").fetchone()[0], 1)
+        self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM signals WHERE status='shadow'").fetchone()[0], 1)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0], 0)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM execution_orders").fetchone()[0], 0)
+        self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM signal_outcomes WHERE status='pending'").fetchone()[0], 1)
+
+    def test_stale_market_data_is_refused_and_reported_once(self):
+        market = FakeMarket(retime(breakout_candles(), 300))
+        bot, api, conn, broker, _ = make_bot(market=market)
+        send(bot, "/auto on")
+        for _ in range(2):
+            bot.last_scan = 0
+            bot.tick()
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM decision_points").fetchone()[0], 0)
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0], 0)
+        self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM risk_events WHERE kind='stale_data'").fetchone()[0], 1)
+        self.assertEqual(sum("looks stale" in m for m in api.sent), 1)
+
+    def test_fresh_market_data_passes_the_gate(self):
+        bot, api, conn, *_ = make_bot(market=FakeMarket(retime(breakout_candles(), 20)))
+        bot.tick()
+        self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM decision_points").fetchone()[0], 1)
+
+    def test_orders_need_bybit_data_not_a_fallback_exchange(self):
+        class Fallback(FakeMarket):
+            source = "binance"
+        bot, api, conn, broker, _ = make_bot(env="demo", market=Fallback(breakout_candles()))
+        bot.init_accounting()
+        send(bot, "/auto on")
+        bot.tick()
+        self.assertEqual(broker.client.orders, [])
+        self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM signals WHERE reject_reason LIKE '%not from Bybit%'").fetchone()[0], 1)
+        self.assertGreaterEqual(conn.execute("SELECT COUNT(*) FROM risk_events WHERE kind='non_bybit_data'").fetchone()[0], 1)
+
+    def test_every_order_decision_leaves_a_receipt(self):
+        bot, api, conn, broker, _ = make_bot()
+        send(bot, "/auto on")
+        bot.tick()
+        r = conn.execute("SELECT * FROM decision_receipts WHERE passed=1").fetchone()
+        d = json.loads(r["detail"])
+        self.assertEqual((d["app_version"], r["environment"]), (astra_config_version(), "simulation"))
+        self.assertIn("max_open_risk_pct", d["limits"])
+        client = FakeDemoClient()
+        client.holdings["USDT"] = 300.0
+        bot2, api2, conn2, broker2, _ = make_bot(env="demo", client=client)
+        bot2.init_accounting()
+        send(bot2, "/auto on")
+        bot2.tick()
+        self.assertGreaterEqual(conn2.execute("SELECT COUNT(*) FROM decision_receipts WHERE passed=0").fetchone()[0], 1)
+
+    def test_execution_report_incidents_and_screen_commands(self):
+        bot, api, conn, broker, _ = make_bot()
+        send(bot, "/execution")
+        self.assertIn("No orders recorded", api.sent[-1])
+        send(bot, "/auto on")
+        bot.tick()
+        send(bot, "/close BTC")
+        send(bot, "/execution")
+        self.assertIn("Execution quality", api.sent[-1])
+        bot.risk_event("startup", "v-test started")
+        send(bot, "/incidents")
+        self.assertIn("startup", api.sent[-1])
+        rows = [{"symbol": "HYPE/USDT", "turnover": 2.8e7, "spread_pct": 0.01}, {"symbol": "BTC/USDT", "turnover": 9e8, "spread_pct": 0.001}]
+        with mock.patch.object(astra_universe, "screen", lambda: (rows, 400)):
+            send(bot, "/screen")
+        self.assertIn("HYPE", api.sent[-1])
+        self.assertIn("[trading]", api.sent[-1])
+        slow = {"best_ask": 10.0, "best_bid": 9.99, "spread_pct": 0.1, "avg_price": 10.02, "slippage_pct": 0.2, "filled_usd": 4000, "depth_1pct_usd": 8000, "complete": True}
+        with mock.patch.object(astra_universe, "book_slippage", lambda sym, usd: slow):
+            send(bot, "/coin LINK 4000")
+        self.assertIn("costly", api.sent[-1])
+
+    def test_daily_audit_is_sent_once_per_day(self):
+        bot, api, conn, *_ = make_bot()
+        set_state(conn, "last_daily_audit", "2000-01-01")
+        fixed = datetime(2026, 12, 5, 10, 0, tzinfo=timezone.utc)
+        with mock.patch("astra_bot.datetime") as dt:
+            dt.now.return_value = fixed
+            bot.maybe_daily_audit()
+            n = len(api.sent)
+            bot.maybe_daily_audit()
+        self.assertTrue(any("Daily audit" in m for m in api.sent))
+        self.assertEqual(len(api.sent), n)
+
+    def test_export_includes_receipts(self):
+        bot, api, conn, *_ = make_bot()
+        send(bot, "/auto on")
+        bot.tick()
+        send(bot, "/export")
+        z = zipfile.ZipFile(io.BytesIO(api.docs[-1]["_bytes"]))
+        self.assertIn("receipts.csv", z.namelist())
+        self.assertGreater(len(z.read("receipts.csv").decode().splitlines()), 1)
+
+
+def astra_config_version():
+    from astra_config import VERSION
+    return VERSION
 
 
 class BackupTests(unittest.TestCase):

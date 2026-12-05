@@ -69,6 +69,7 @@ def main():
     bot = Bot(settings, conn, api, MultiSourceClient(), broker, backup, guard)
     bot.say("ASTRA v%s is online - %s.\nDatabase: %s.%s\nSend /status or /help" % (
         VERSION, broker.label, restore_note, ("\n" + broker_note) if broker_note else ""))
+    bot.risk_event("startup", "v%s started; database: %s" % (VERSION, restore_note))
     log.info("Astra is running.")
     while True:
         try:
