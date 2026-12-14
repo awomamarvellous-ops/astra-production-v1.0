@@ -18,7 +18,7 @@ from astra_db import get_state, set_state
 from astra_exchange import ExchangeError
 from astra_export import build_export
 from astra_features import compute_features
-from astra_health import STARTED
+from astra_health import STARTED, beat
 from astra_insights import insights_report, regime_report, rejection_report, resolved_count
 from astra_reconcile import reconcile
 from astra_risk import can_open, fit_size, open_exposure, open_risk, position_size
@@ -380,6 +380,7 @@ class Bot:
                 log.error("command failed:\n%s", traceback.format_exc())
                 self.say("Something went wrong handling that command. It was logged.")
         self.tick()
+        beat()
 
     def handle_update(self, u):
         if "callback_query" in u:

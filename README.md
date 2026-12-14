@@ -1,4 +1,4 @@
-# ASTRA v1.4.1 - Market Intelligence Edition (demo only)
+# ASTRA v1.4.2 - Market Intelligence Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,11 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.4.1 fixes
+## What v1.4.2 adds
+- **Watchdog**: `/healthz` now returns a FAILURE (503) if Astra's main loop has been silent for 10 minutes, so Render restarts a
+  stuck Astra and UptimeRobot flags it. (It cannot wake a sleeping free service: that is what the UptimeRobot ping is for.)
+
+## What v1.4.1 fixed
 - A wallet-vs-ledger difference worth under 50 cents (for example 3 billionths of a BTC) is rounding noise and no longer
   triggers a notice or shows up in `/accept`.
 

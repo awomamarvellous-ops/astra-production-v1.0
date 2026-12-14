@@ -1,4 +1,5 @@
-"""Layer 7c: tiny web endpoint so free hosts see a running service, plus a self-ping to avoid idle sleep."""
+"""Layer 7c: a tiny web endpoint for the host and for UptimeRobot. It reports FAILURE when the main loop has gone quiet,
+so a stuck Astra is restarted by the host and flagged by the monitor instead of looking 'up' while doing nothing."""
 import logging
 import threading
 import time
@@ -9,12 +10,29 @@ from astra_config import VERSION
 
 log = logging.getLogger("astra")
 STARTED = time.time()
+STALL_AFTER = 600            # seconds the main loop may stay silent before the health check starts failing
+_last_beat = time.time()
+
+
+def beat():
+    """Called after every complete pass of the main loop."""
+    global _last_beat
+    _last_beat = time.time()
+
+
+def health_status(now=None):
+    now = time.time() if now is None else now
+    age = now - _last_beat
+    if age > STALL_AFTER:
+        return 503, "stalled: the main loop has been silent for %ds (astra %s)" % (age, VERSION)
+    return 200, "ok astra %s uptime %ds loop %ds ago" % (VERSION, now - STARTED, age)
 
 
 class _Handler(BaseHTTPRequestHandler):
     def do_GET(self):
-        body = ("ok astra %s uptime %ds" % (VERSION, time.time() - STARTED)).encode()
-        self.send_response(200)
+        code, text = health_status()
+        body = text.encode()
+        self.send_response(code)
         self.send_header("Content-Type", "text/plain")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()

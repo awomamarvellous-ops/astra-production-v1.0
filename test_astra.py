@@ -1689,6 +1689,26 @@ class DustIsNotADifference(unittest.TestCase):
         self.assertIn("all explained", api.sent[-1])
 
 
+class HealthWatchdog(unittest.TestCase):
+    def test_health_fails_when_the_main_loop_goes_silent_and_recovers(self):
+        import astra_health
+        astra_health.beat()
+        self.assertEqual(astra_health.health_status()[0], 200)
+        code, text = astra_health.health_status(time.time() + astra_health.STALL_AFTER + 5)
+        self.assertEqual(code, 503)
+        self.assertIn("stalled", text)
+        astra_health.beat()
+        self.assertEqual(astra_health.health_status()[0], 200)
+
+    def test_every_pass_of_the_main_loop_sends_a_heartbeat(self):
+        import astra_health
+        bot, api, *_ = make_bot()
+        astra_health._last_beat = time.time() - 3600
+        bot.api.call = lambda method, **p: [] if method == "getUpdates" else {}
+        bot.poll()
+        self.assertEqual(astra_health.health_status()[0], 200)
+
+
 class BackupTests(unittest.TestCase):
     def test_backup_then_restore_on_fresh_disk(self):
         api = FakeAPI()
