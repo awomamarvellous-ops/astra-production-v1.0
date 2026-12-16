@@ -1,4 +1,4 @@
-# ASTRA v1.4.2 - Market Intelligence Edition (demo only)
+# ASTRA v1.5.0 - Research Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,16 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.4.2 adds
+## What v1.5.0 adds
+- **Free history**: `/data load 180` downloads up to 2 years of hourly candles for your coins straight from Bybit's public API
+  (resumable, rate-limit friendly). Stored in a separate `history.db`, never in the Telegram backup. `/data` shows what is stored.
+- **`/backtest 120`**: replays each strategy bar by bar over that history using closed candles only, 0.10% fees and 0.04% slippage
+  per side, one position per coin, results in R (fees included in the planned loss). Reports win rate with a 95% range, expectancy,
+  profit factor, drawdown, results per quarter of the period and per market regime, plus a blind-entry yardstick. Sends every
+  simulated trade as a CSV. Hypothetical, never mixed with real trades.
+- The free Render disk is wiped on restarts, so history.db may need `/data load` again after one.
+
+## What v1.4.2 added
 - **Watchdog**: `/healthz` now returns a FAILURE (503) if Astra's main loop has been silent for 10 minutes, so Render restarts a
   stuck Astra and UptimeRobot flags it. (It cannot wake a sleeping free service: that is what the UptimeRobot ping is for.)
 

@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import astra_accounting
 import astra_adopt
 import astra_charts
+import astra_research
 import astra_universe
 import astra_ledger as led
 from astra_brokers import FillUncertain
@@ -51,6 +52,8 @@ HELP = (
     "/strategy off breakout  /close SOL\n"
     "/account /equity /balances /pnl /fees /ledger /audit /funnel /accept\n"
     "/tradable - how much Astra can trade right now\n"
+    "/data load 180 - download free hourly history from Bybit (/data shows what is stored)\n"
+    "/backtest 120 - replay every strategy on that history with real fees and slippage\n"
     "/screen - best Bybit spot markets by turnover and spread (Bybit data only)\n"
     "/shadow add HYPE | remove | list - watch a coin without ever trading it\n"
     "/coin LINK 4000 - order-book depth and slippage for a $ order\n"
@@ -420,6 +423,7 @@ class Bot:
             "/fees": self.cmd_fees, "/ledger": self.cmd_ledger, "/audit": self.cmd_audit, "/accept": self.cmd_accept,
             "/funnel": self.cmd_funnel, "/history": self.cmd_history, "/adopt": self.cmd_adopt,
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
+            "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
