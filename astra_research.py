@@ -6,6 +6,7 @@ import logging
 import threading
 import time
 import traceback
+import zipfile
 
 import astra_backtest as bt
 import astra_history as hist
@@ -74,7 +75,28 @@ def cmd_data(bot, args, get=None):
         RUN["thread"].start()
         return "Downloading %d days of hourly candles for %d coins from Bybit in the background. It resumes if interrupted. I will message you when done." % (
             days, len(symbols))
-    return "Use /data (status) or /data load 180"
+    if sub == "export":
+        conn = hist.connect_history(path)
+        rows = hist.status(conn)
+        if not rows:
+            return "Nothing to export. Send /data load 180 first."
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("README.txt", "Bybit spot hourly candles, closed candles only. time = candle open in UTC milliseconds. One file per coin.\n")
+            for r in rows:
+                out = io.StringIO()
+                w = csv.writer(out)
+                w.writerow(["time", "open", "high", "low", "close", "volume"])
+                for c in hist.load_candles(conn, r["symbol"]):
+                    w.writerow([c["time"], c["open"], c["high"], c["low"], c["close"], c["volume"]])
+                z.writestr(r["symbol"].replace("/", "") + "_1h.csv", out.getvalue())
+        data = buf.getvalue()
+        try:
+            bot.api.send_document(bot.s.owner_id, "astra-history.zip", data, "Hourly candles for offline research")
+        except Exception as exc:
+            return "Could not send the export: %s" % exc
+        return "Sent %d coins (%d KB)." % (len(rows), len(data) // 1024 + 1)
+    return "Use /data (status), /data load 180 or /data export"
 
 
 def build_report(days, coins, results, base, t0, t1):

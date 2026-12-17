@@ -25,7 +25,10 @@ from astra_reconcile import reconcile
 from astra_risk import can_open, fit_size, open_exposure, open_risk, position_size
 from astra_safety import is_owner
 from astra_stats import format_stats, strategy_stats
-from astra_strategies import STRATEGIES, Signal
+from astra_strategies import STRATEGIES as _RAW_STRATEGIES, Signal
+import astra_gate
+
+STRATEGIES = astra_gate.gate_all(_RAW_STRATEGIES)        # every live signal passes the regime gate first
 from astra_ui import bar, menu_buttons, nav_buttons
 
 log = logging.getLogger("astra")
@@ -52,6 +55,8 @@ HELP = (
     "/strategy off breakout  /close SOL\n"
     "/account /equity /balances /pnl /fees /ledger /audit /funnel /accept\n"
     "/tradable - how much Astra can trade right now\n"
+    "/gate - show or change which market regimes Astra may trade in (/gate uptrend, /gate off)\n"
+    "/data export - send the stored candles as a zip for offline research\n"
     "/data load 180 - download free hourly history from Bybit (/data shows what is stored)\n"
     "/backtest 120 - replay every strategy on that history with real fees and slippage\n"
     "/screen - best Bybit spot markets by turnover and spread (Bybit data only)\n"
@@ -100,6 +105,7 @@ class Bot:
         record_model_version(conn, settings)
         if get_state(conn, "mode") is None:
             set_state(conn, "mode", settings.trading.mode)
+        astra_gate.set_allowed(get_state(conn, "regime_gate", "uptrend"))
         if get_state(conn, "watchlist") is None:
             set_state(conn, "watchlist", ",".join(settings.watchlist))
         if get_state(conn, "reconcile_since") is None:
@@ -423,7 +429,7 @@ class Bot:
             "/fees": self.cmd_fees, "/ledger": self.cmd_ledger, "/audit": self.cmd_audit, "/accept": self.cmd_accept,
             "/funnel": self.cmd_funnel, "/history": self.cmd_history, "/adopt": self.cmd_adopt,
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
-            "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
+            "/gate": self.cmd_gate, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
@@ -687,6 +693,17 @@ class Bot:
             s["equity"], _money(s["change"]), s["open"], opened, closed, _money(pnl),
             ", ".join("%s x%d" % (e["kind"], e["c"]) for e in events) or "none", n, bad,
             ("%s (%s)" % (run["status"], run["ts"][5:16])) if run else "none yet", len(self.pending()))
+
+    def cmd_gate(self, a):
+        if not a:
+            return ("Regime gate: " + astra_gate.describe() + ".\nWhy: in a 120-day backtest (1,824 trades) strategies were about break-even "
+                    "in uptrends and clearly negative in ranges and downtrends. Change with /gate uptrend,range or /gate off.")
+        ok, err = astra_gate.set_allowed(" ".join(a))
+        if not ok:
+            return err
+        set_state(self.conn, "regime_gate", " ".join(a).strip().lower())
+        self.risk_event("regime_gate_changed", astra_gate.describe())
+        return "Regime gate set: " + astra_gate.describe() + "."
 
     def cmd_tradable(self, a):
         line = self.tradable_line()

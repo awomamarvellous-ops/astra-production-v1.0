@@ -6,7 +6,11 @@ import time
 import unittest
 from types import SimpleNamespace
 
+import io
+import zipfile
+
 import astra_backtest as bt
+import astra_gate
 import astra_history as hist
 import astra_research
 
@@ -216,6 +220,69 @@ class Commands(unittest.TestCase):
         astra_research.cmd_backtest(self.bot, ["30"], strategies={"x": broken}, regime_fn=lambda a, b: "")
         self.wait()
         self.assertTrue(any("backtest failed" in m for m in self.sent))
+
+
+class RegimeGate(unittest.TestCase):
+    def setUp(self):
+        astra_gate.ALLOWED["value"] = {"uptrend"}
+
+    def tearDown(self):
+        astra_gate.ALLOWED["value"] = {"uptrend"}
+
+    def sig(self, accepted=True):
+        return SimpleNamespace(accepted=accepted, reject_reason="", entry=100.0, stop_loss=98.0, take_profit=104.0, score=90, strategy="s")
+
+    def test_parse(self):
+        self.assertEqual(astra_gate.parse("off"), (None, ""))
+        self.assertEqual(astra_gate.parse("Uptrend, range"), ({"uptrend", "range"}, ""))
+        self.assertFalse(astra_gate.parse("sideways")[0])
+        self.assertFalse(astra_gate.parse("")[0])
+
+    def test_signal_is_refused_outside_the_allowed_regime_with_a_reason(self):
+        fn = astra_gate.gate(lambda *a: self.sig(), regime_fn=lambda c1, c4: "downtrend")
+        s = fn("X/USDT", [], [], None)
+        self.assertFalse(s.accepted)
+        self.assertIn("regime gate: market is downtrend", s.reject_reason)
+        up = astra_gate.gate(lambda *a: self.sig(), regime_fn=lambda c1, c4: "uptrend")("X/USDT", [], [], None)
+        self.assertTrue(up.accepted)
+
+    def test_only_accepted_signals_are_touched_and_unknown_regimes_are_refused(self):
+        rejected = astra_gate.gate(lambda *a: self.sig(accepted=False), regime_fn=lambda a, b: "downtrend")("X", [], [], None)
+        self.assertEqual(rejected.reject_reason, "")                               # the strategy's own verdict is kept
+        unknown = astra_gate.gate(lambda *a: self.sig(), regime_fn=lambda a, b: "unknown")("X", [], [], None)
+        self.assertFalse(unknown.accepted)
+
+    def test_settings_can_be_changed_switched_off_and_bad_input_changes_nothing(self):
+        self.assertTrue(astra_gate.set_allowed("uptrend,range")[0])
+        fn = astra_gate.gate(lambda *a: self.sig(), regime_fn=lambda a, b: "range")
+        self.assertTrue(fn("X", [], [], None).accepted)
+        ok, err = astra_gate.set_allowed("moon")
+        self.assertFalse(ok)
+        self.assertEqual(astra_gate.ALLOWED["value"], {"uptrend", "range"})
+        astra_gate.set_allowed("off")
+        self.assertTrue(astra_gate.gate(lambda *a: self.sig(), regime_fn=lambda a, b: "downtrend")("X", [], [], None).accepted)
+        self.assertIn("OFF", astra_gate.describe())
+
+    def test_gate_all_wraps_every_strategy(self):
+        wrapped = astra_gate.gate_all({"a": lambda *x: self.sig(), "b": lambda *x: self.sig()}, regime_fn=lambda a, b: "range")
+        self.assertEqual(set(wrapped), {"a", "b"})
+        self.assertFalse(wrapped["a"]("X", [], [], None).accepted)
+
+
+class ExportCommand(Commands):
+    def test_export_sends_one_csv_per_coin(self):
+        self.assertIn("Nothing to export", astra_research.cmd_data(self.bot, ["export"]))
+        astra_research.cmd_data(self.bot, ["load", "40"], get=self.get)
+        self.wait()
+        reply = astra_research.cmd_data(self.bot, ["export"])
+        self.assertIn("Sent 3 coins", reply)
+        name, data = self.docs[-1]
+        self.assertEqual(name, "astra-history.zip")
+        z = zipfile.ZipFile(io.BytesIO(data))
+        self.assertEqual(sorted(z.namelist()), ["BTCUSDT_1h.csv", "ETHUSDT_1h.csv", "HYPEUSDT_1h.csv", "README.txt"])
+        rows = z.read("BTCUSDT_1h.csv").decode().strip().splitlines()
+        self.assertEqual(rows[0], "time,open,high,low,close,volume")
+        self.assertEqual(len(rows) - 1, 40 * 24 + 1)
 
 
 if __name__ == "__main__":

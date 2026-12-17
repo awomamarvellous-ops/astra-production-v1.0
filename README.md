@@ -1,4 +1,4 @@
-# ASTRA v1.5.0 - Research Edition (demo only)
+# ASTRA v1.5.1 - Research Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,14 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.5.0 adds
+## What v1.5.1 adds
+- **Regime gate** (`/gate`): Astra only buys, so it now refuses any accepted signal unless the 4h market regime is allowed
+  (default: uptrend only). Reason: a 120-day, 1,824-trade backtest was about break-even in uptrends and clearly negative in
+  ranges and downtrends; the last 60 days (4% uptrend) lost 0.52R per trade. `/gate uptrend,range` widens it, `/gate off` removes it.
+  Refusals appear in `/signals` as "regime gate: ...". This stops the bleeding; it does not by itself create an edge.
+- **`/data export`**: sends the stored candles as a zip (one CSV per coin) for offline research.
+
+## What v1.5.0 added
 - **Free history**: `/data load 180` downloads up to 2 years of hourly candles for your coins straight from Bybit's public API
   (resumable, rate-limit friendly). Stored in a separate `history.db`, never in the Telegram backup. `/data` shows what is stored.
 - **`/backtest 120`**: replays each strategy bar by bar over that history using closed candles only, 0.10% fees and 0.04% slippage
