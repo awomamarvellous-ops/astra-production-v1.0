@@ -1,6 +1,8 @@
 """Layer 8: the Telegram control panel, the trading loop, alerts and safety monitors."""
 import json
 import logging
+import os
+import threading
 import re
 import time
 import traceback
@@ -26,6 +28,7 @@ from astra_risk import can_open, fit_size, open_exposure, open_risk, position_si
 from astra_safety import is_owner
 from astra_stats import format_stats, strategy_stats
 from astra_strategies import STRATEGIES as _RAW_STRATEGIES, Signal
+import astra_assistant
 import astra_gate
 
 STRATEGIES = astra_gate.gate_all(_RAW_STRATEGIES)        # every live signal passes the regime gate first
@@ -55,6 +58,7 @@ HELP = (
     "/strategy off breakout  /close SOL\n"
     "/account /equity /balances /pnl /fees /ledger /audit /funnel /accept\n"
     "/tradable - how much Astra can trade right now\n"
+    "/ask <question> - ask Astra anything about itself in plain words (you can also just type). Read-only.\n"
     "/gate - show or change which market regimes Astra may trade in (/gate uptrend, /gate off)\n"
     "/data export - send the stored candles as a zip for offline research\n"
     "/data load 180 - download free hourly history from Bybit (/data shows what is stored)\n"
@@ -408,6 +412,8 @@ class Bot:
             text = (m.get("text") or "").strip()
             if text.startswith("/"):
                 self.on_command(text)
+            elif text:
+                self.cmd_ask([text])
 
     def on_command(self, text):
         parts = text.split()
@@ -429,7 +435,7 @@ class Bot:
             "/fees": self.cmd_fees, "/ledger": self.cmd_ledger, "/audit": self.cmd_audit, "/accept": self.cmd_accept,
             "/funnel": self.cmd_funnel, "/history": self.cmd_history, "/adopt": self.cmd_adopt,
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
-            "/gate": self.cmd_gate, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
+            "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
@@ -693,6 +699,33 @@ class Bot:
             s["equity"], _money(s["change"]), s["open"], opened, closed, _money(pnl),
             ", ".join("%s x%d" % (e["kind"], e["c"]) for e in events) or "none", n, bad,
             ("%s (%s)" % (run["status"], run["ts"][5:16])) if run else "none yet", len(self.pending()))
+
+    def assistant_tools(self):
+        names = {"status": "cmd_status", "account": "cmd_account", "pnl": "cmd_pnl", "fees": "cmd_fees", "risk": "cmd_risk",
+                 "positions": "cmd_positions", "signals": "cmd_signals", "rejected": "cmd_rejected", "strategies": "cmd_strategies",
+                 "report": "cmd_report", "execution": "cmd_execution", "incidents": "cmd_incidents", "regime": "cmd_regime",
+                 "tradable": "cmd_tradable", "health": "cmd_health", "gate": "cmd_gate", "balances": "cmd_balances", "funnel": "cmd_funnel"}
+        return {k: (lambda f=getattr(self, v): f([])) for k, v in names.items() if hasattr(self, v)}
+
+    def cmd_ask(self, a):
+        """Plain-language questions. Reports are read on this thread (they use the database); only the AI call runs in the background."""
+        question = " ".join(a).strip()
+        if not question:
+            return "Ask me anything about Astra, for example: how is Astra doing, why no trades today, what is my risk, how much are fees."
+        data = astra_assistant.gather(self.assistant_tools(), question)
+        history = list(getattr(self, "_chat", []))
+        if not astra_assistant.providers_from_env(os.environ):
+            return astra_assistant.compose(question, data, os.environ, history)
+
+        def work():
+            try:
+                reply = astra_assistant.compose(question, data, os.environ, history)
+            except Exception:
+                reply = astra_assistant.raw_answer(data, "the assistant hit an error, so these are the raw numbers")
+            self._chat = (history + [(question, reply[:300])])[-4:]
+            self.say(reply)
+        threading.Thread(target=work, daemon=True).start()
+        return None
 
     def cmd_gate(self, a):
         if not a:

@@ -1,4 +1,4 @@
-# ASTRA v1.5.1 - Research Edition (demo only)
+# ASTRA v1.6.0 - Research Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,19 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.5.1 adds
+## What v1.6.0 adds
+- **ASTRA assistant** (`/ask <question>`, or just type a normal message): answers in plain words about Astra's own live numbers.
+  It is READ-ONLY: it runs Astra's report commands, then optionally a free AI model explains them. It cannot trade, change limits,
+  touch keys or edit records. Without a model key it returns the numbers themselves, which costs nothing and always works.
+  To add a free model, set Render environment variables (names change often; check the provider's console):
+    Groq:        ASTRA_LLM_KEY=<key>  ASTRA_LLM_BASE_URL=https://api.groq.com/openai/v1  ASTRA_LLM_MODEL=<a current free model>
+    Gemini:      ASTRA_LLM_PROVIDER=gemini  ASTRA_LLM_KEY=<key>  ASTRA_LLM_MODEL=gemini-2.5-flash
+    OpenRouter:  ASTRA_LLM_BASE_URL=https://openrouter.ai/api/v1  ASTRA_LLM_KEY=<key>  ASTRA_LLM_MODEL=<a model ending in :free>
+  A second provider (fallback) uses ASTRA_LLM2_KEY / _PROVIDER / _BASE_URL / _MODEL. ASTRA_LLM_PER_HOUR (default 20) protects free limits.
+  Privacy: only Astra's report text (balances, P&L, signals) is sent, never keys. Free tiers may use prompts for training; skip a key if that matters.
+- `/data load` now accepts up to 3000 days (about 8 years, where a market existed), so research can cover bull and bear markets.
+
+## What v1.5.1 added
 - **Regime gate** (`/gate`): Astra only buys, so it now refuses any accepted signal unless the 4h market regime is allowed
   (default: uptrend only). Reason: a 120-day, 1,824-trade backtest was about break-even in uptrends and clearly negative in
   ranges and downtrends; the last 60 days (4% uptrend) lost 0.52R per trade. `/gate uptrend,range` widens it, `/gate off` removes it.

@@ -1,6 +1,7 @@
-# Upgrading to v1.5.1
-Upload these files to the root of your GitHub repo (same names overwrite; astra_gate.py is new), committing directly to main:
-astra_gate.py, astra_research.py, astra_bot.py, astra_config.py, README.md, test_research.py
-Then: /status (v1.5.1), /gate (should say uptrend only), /strategy off pullback, /strategy off oversold_bounce.
-For research: /data load 730 (about 2 years), wait for "finished", then /data export and upload the zip here.
-This build was tested on its own (22 tests); the full suite could not be re-run because my working copy was reset.
+# Upgrading to v1.6.0
+Upload these files to the root of your GitHub repo (same names overwrite; astra_assistant.py is new), committing directly to main:
+astra_assistant.py, astra_research.py, astra_bot.py, astra_config.py, README.md, test_assistant.py, test_research.py
+Then: /status (v1.6.0), /ask how is astra doing. It works at once without any key. To add a free AI model, add the environment
+variables listed in README.md in Render, then redeploy.
+For research on more market regimes: /data load 3000 (several minutes), then /data export and upload the zip here.
+Tested on their own: 10 assistant tests and 22 research tests. The full 144-test suite could not be re-run (my working copy was reset).

@@ -53,7 +53,7 @@ def cmd_data(bot, args, get=None):
     if sub == "load":
         if _busy():
             return "A %s job is already running. I will message you when it finishes." % RUN["name"]
-        days = _clamp(args, 1, 180, 30, 730)
+        days = _clamp(args, 1, 180, 30, 3000)
         symbols = _symbols(bot)
 
         def job():
