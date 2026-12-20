@@ -1,4 +1,4 @@
-# ASTRA v1.6.0 - Research Edition (demo only)
+# ASTRA v1.6.1 - Research Edition (demo only)
 
 Trades four strategies on live prices, controlled from Telegram. **Live trading does not exist in this
 code**: the exchange client is hard-wired to Bybit's *demo* server, and startup refuses any setting that
@@ -38,7 +38,12 @@ Simulation and demo results are kept separate in `/report` and `/strategies`.
 /status /auto on|off /mode /watchlist /watch add SOL /signals /positions /close SOL /report
 /menu /status /positions /signals /risk /drawdown /performance /strategies /regime /rejected /insights /chart /export /health /models /verify /reconcile /confirmaccount /backup /testtrade /fund /stop(/kill) /resume
 
-## What v1.6.0 adds
+## What v1.6.1 fixes
+- The assistant's AI calls now send a proper User-Agent (Groq and others sit behind a firewall that rejects Python's default one), and
+  a failed call now says WHY in plain words, with the key hidden.
+- **`/llm`** tests the AI connection and shows the exact error plus a fix hint; **`/llm models`** lists the model names your key can use.
+
+## What v1.6.0 added
 - **ASTRA assistant** (`/ask <question>`, or just type a normal message): answers in plain words about Astra's own live numbers.
   It is READ-ONLY: it runs Astra's report commands, then optionally a free AI model explains them. It cannot trade, change limits,
   touch keys or edit records. Without a model key it returns the numbers themselves, which costs nothing and always works.

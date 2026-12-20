@@ -80,10 +80,85 @@ def gather(tools, question, limit=1500):
     return {"parts": parts, "about": about}
 
 
+UA = {"User-Agent": "astra-bot/1.6 (+telegram trading assistant)", "Accept": "application/json"}
+
+
 def _post(url, headers, body, timeout=25):
-    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=dict(headers, **{"Content-Type": "application/json"}))
+    req = urllib.request.Request(url, data=json.dumps(body).encode(), headers=dict(UA, **headers, **{"Content-Type": "application/json"}))
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return json.loads(r.read().decode())
+
+
+def _get(url, headers, timeout=20):
+    req = urllib.request.Request(url, headers=dict(UA, **headers))
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read().decode())
+
+
+def describe_error(exc, secrets=()):
+    """A short, key-free description of why a call failed."""
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            body = exc.read().decode(errors="replace")
+        except Exception:
+            body = ""
+        text = "HTTP %s %s" % (exc.code, " ".join(body.split())[:160])
+    elif isinstance(exc, urllib.error.URLError):
+        text = "network error: %s" % str(getattr(exc, "reason", exc))[:100]
+    else:
+        text = "%s %s" % (type(exc).__name__, str(exc)[:120])
+    for s in secrets:
+        if s:
+            text = text.replace(s, "***")
+    return text.strip()
+
+
+HINTS = {"401": "The key is wrong or expired. Create a new key and update ASTRA_LLM_KEY.",
+         "403": "The provider refused the request (key without access, or a firewall). Check the key and the provider's console.",
+         "404": "Wrong model name or base URL. Send /llm models to see what your key can use, then set ASTRA_LLM_MODEL.",
+         "400": "The model name is probably wrong or retired. Send /llm models and set ASTRA_LLM_MODEL.",
+         "429": "You hit the free limit. Wait a bit, or add a second provider (ASTRA_LLM2_*).",
+         "network": "Render could not reach the provider. Check ASTRA_LLM_BASE_URL."}
+
+
+def hint_for(text):
+    for k, v in HINTS.items():
+        if ("HTTP " + k) in text or (k == "network" and "network error" in text):
+            return v
+    return ""
+
+
+def list_models(p, get=_get):
+    if p["kind"] == "gemini":
+        res = get("https://generativelanguage.googleapis.com/v1beta/models?pageSize=100", {"x-goog-api-key": p["key"]})
+        return [m["name"].split("/")[-1] for m in res.get("models", []) if "generateContent" in m.get("supportedGenerationMethods", [])]
+    res = get(p["base"] + "/models", {"Authorization": "Bearer " + p["key"]})
+    return [m["id"] for m in res.get("data", [])]
+
+
+def diagnose(env, post=_post, get=_get, models=False):
+    ps = providers_from_env(env)
+    if not ps:
+        return ("No AI model is set up, so /ask shows plain numbers (free, always works).\nTo add one in Render, set ASTRA_LLM_KEY, "
+                "ASTRA_LLM_BASE_URL and ASTRA_LLM_MODEL (or ASTRA_LLM_PROVIDER=gemini). See README.")
+    out = []
+    for i, p in enumerate(ps, 1):
+        host = p["base"].split("//")[-1].split("/")[0] if p["kind"] != "gemini" else "generativelanguage.googleapis.com"
+        out.append("Provider %d: %s, host %s, model %s, key ****%s" % (i, p["kind"], host, p["model"], p["key"][-4:]))
+        try:
+            if models:
+                ids = list_models(p, get)
+                out.append("  models available to this key (%d): %s" % (len(ids), ", ".join(ids[:25]) or "none"))
+            else:
+                text = call_model(p, "Reply with the single word: pong", "ping", post)
+                out.append("  test call OK: %s" % text[:40])
+        except Exception as exc:
+            d = describe_error(exc, [p["key"]])
+            out.append("  FAILED: %s" % d)
+            h = hint_for(d)
+            if h:
+                out.append("  " + h)
+    return "\n".join(out)
 
 
 def call_model(p, system, user, post=_post):
@@ -132,11 +207,12 @@ def compose(question, data, env, history=None, post=_post, now=None):
         blocks.append("[about astra]\n" + KNOWLEDGE)
     hist = "".join("Earlier question: %s\nEarlier answer: %s\n" % (q[:200], a[:300]) for q, a in (history or [])[-3:])
     user = "%sNow: %s\nQuestion: %s\n<data>\n%s\n</data>" % (hist, stamp, question[:500], "\n\n".join(blocks)[:6000])
+    errors = []
     for p in providers:
         try:
             text = call_model(p, SYSTEM, user, post)
             if text:
                 return "🤖 %s\n\n(Based on live Astra data at %s. I only read; I cannot trade or change settings.)" % (text[:1500], stamp)
-        except Exception:
-            continue
-    return raw_answer(data, "the AI model could not be reached, so these are the raw numbers")
+        except Exception as exc:
+            errors.append(describe_error(exc, [p["key"]]))
+    return raw_answer(data, "the AI model could not be reached (%s). Send /llm to see why" % "; ".join(errors)[:300])

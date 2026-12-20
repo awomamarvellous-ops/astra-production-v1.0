@@ -1,4 +1,8 @@
+import io
 import unittest
+import urllib.error
+import urllib.request
+from unittest import mock
 
 import astra_assistant as A
 
@@ -130,6 +134,78 @@ class Answers(unittest.TestCase):
         self.assertNotIn("q6", captured["user"])
         self.assertIn("q9", captured["user"])
         self.assertLess(len(out), 1800)
+
+
+class Diagnostics(unittest.TestCase):
+    def setUp(self):
+        A._calls.clear()
+        self.env = {"ASTRA_LLM_KEY": "gsk_SECRET1234"}
+
+    def http_error(self, code, body):
+        return urllib.error.HTTPError("https://x.test", code, "err", {}, io.BytesIO(body.encode()))
+
+    def test_every_request_carries_a_real_user_agent(self):
+        seen = {}
+
+        class R:
+            def read(self):
+                return b"{}"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def fake_urlopen(req, timeout=0):
+            seen["ua"] = req.get_header("User-agent")
+            return R()
+        with mock.patch.object(urllib.request, "urlopen", fake_urlopen):
+            A._post("https://x.test", {"Authorization": "Bearer k"}, {})
+            self.assertTrue(seen["ua"].startswith("astra-bot"))
+            A._get("https://x.test", {})
+            self.assertTrue(seen["ua"].startswith("astra-bot"))
+
+    def test_error_descriptions_are_readable_and_never_contain_the_key(self):
+        e = self.http_error(401, '{"error": {"message": "Invalid API Key gsk_SECRET1234"}}')
+        d = A.describe_error(e, ["gsk_SECRET1234"])
+        self.assertIn("HTTP 401", d)
+        self.assertIn("Invalid API Key", d)
+        self.assertNotIn("gsk_SECRET1234", d)
+        self.assertIn("network error", A.describe_error(urllib.error.URLError("timed out")))
+        self.assertIn("key is wrong", A.hint_for("HTTP 401 nope"))
+        self.assertIn("/llm models", A.hint_for("HTTP 404 model not found"))
+
+    def test_the_fallback_message_now_says_why(self):
+        def fail(url, headers, body):
+            raise self.http_error(403, "error code: 1010")
+        out = A.compose("status?", {"parts": [("status", "Equity $9338")], "about": False}, self.env, post=fail)
+        self.assertIn("HTTP 403", out)
+        self.assertIn("1010", out)
+        self.assertIn("/llm", out)
+        self.assertIn("Equity $9338", out)
+        self.assertNotIn("gsk_SECRET1234", out)
+
+    def test_diagnose_reports_success_failure_hints_and_models(self):
+        ok = lambda url, headers, body: {"choices": [{"message": {"content": "pong"}}]}
+        text = A.diagnose(self.env, post=ok)
+        self.assertIn("test call OK: pong", text)
+        self.assertIn("key ****1234", text)
+        self.assertNotIn("gsk_SECRET1234", text)
+
+        def bad(url, headers, body):
+            raise self.http_error(404, '{"error": "model_not_found"}')
+        text = A.diagnose(self.env, post=bad)
+        self.assertIn("FAILED: HTTP 404", text)
+        self.assertIn("Wrong model name or base URL", text)
+        text = A.diagnose(self.env, get=lambda url, headers: {"data": [{"id": "model-a"}, {"id": "model-b"}]}, models=True)
+        self.assertIn("model-a, model-b", text)
+        self.assertIn("No AI model is set up", A.diagnose({}))
+        gem = A.diagnose({"ASTRA_LLM_PROVIDER": "gemini", "ASTRA_LLM_KEY": "k12345678"},
+                         get=lambda url, headers: {"models": [{"name": "models/gemini-x", "supportedGenerationMethods": ["generateContent"]},
+                                                              {"name": "models/embed", "supportedGenerationMethods": ["embedContent"]}]}, models=True)
+        self.assertIn("gemini-x", gem)
+        self.assertNotIn("embed", gem)
 
 
 if __name__ == "__main__":

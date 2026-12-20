@@ -58,6 +58,7 @@ HELP = (
     "/strategy off breakout  /close SOL\n"
     "/account /equity /balances /pnl /fees /ledger /audit /funnel /accept\n"
     "/tradable - how much Astra can trade right now\n"
+    "/llm - test the AI model connection and show the exact error (/llm models lists the models your key can use)\n"
     "/ask <question> - ask Astra anything about itself in plain words (you can also just type). Read-only.\n"
     "/gate - show or change which market regimes Astra may trade in (/gate uptrend, /gate off)\n"
     "/data export - send the stored candles as a zip for offline research\n"
@@ -435,7 +436,7 @@ class Bot:
             "/fees": self.cmd_fees, "/ledger": self.cmd_ledger, "/audit": self.cmd_audit, "/accept": self.cmd_accept,
             "/funnel": self.cmd_funnel, "/history": self.cmd_history, "/adopt": self.cmd_adopt,
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
-            "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
+            "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/llm": self.cmd_llm, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
@@ -724,6 +725,17 @@ class Bot:
                 reply = astra_assistant.raw_answer(data, "the assistant hit an error, so these are the raw numbers")
             self._chat = (history + [(question, reply[:300])])[-4:]
             self.say(reply)
+        threading.Thread(target=work, daemon=True).start()
+        return None
+
+    def cmd_llm(self, a):
+        want_models = bool(a) and a[0].lower() == "models"
+
+        def work():
+            try:
+                self.say("🤖 AI model check\n" + astra_assistant.diagnose(os.environ, models=want_models))
+            except Exception as exc:
+                self.say("AI model check failed: %s" % type(exc).__name__)
         threading.Thread(target=work, daemon=True).start()
         return None
 
