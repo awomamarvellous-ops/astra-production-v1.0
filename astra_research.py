@@ -143,7 +143,7 @@ def trades_csv(results):
 def cmd_backtest(bot, args, strategies=None, regime_fn=None):
     if _busy():
         return "A %s job is already running. I will message you when it finishes." % RUN["name"]
-    days = _clamp(args, 0, 120, 30, 730)
+    days = _clamp(args, 0, 120, 30, 3000)
     path = hist.history_path(bot.s.db_path)
     conn = hist.connect_history(path)
     symbols = [s for s in _symbols(bot) if len(hist.load_candles(conn, s)) >= WARMUP + 24 * 7]
