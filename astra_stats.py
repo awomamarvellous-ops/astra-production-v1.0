@@ -16,7 +16,7 @@ def wilson(k, n, z=1.96):
 
 
 def strategy_stats(conn, environment, name=None, baseline=10000.0):
-    sql = "SELECT pnl, fees, r_multiple FROM trades WHERE status='closed' AND environment=?"
+    sql = "SELECT pnl, fees, r_multiple FROM closed_positions WHERE environment=?"
     args = [environment]
     if name:
         sql += " AND COALESCE(strategy,'trend_momentum')=?"

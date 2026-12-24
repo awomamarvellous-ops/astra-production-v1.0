@@ -1,6 +1,7 @@
 """Layer 4b: live market data with automatic fallback between sources."""
 import json
 import logging
+import time
 import urllib.parse
 import urllib.request
 
@@ -27,8 +28,11 @@ def _get(url, params, timeout=8):
 class MultiSourceClient:
     """Tries Bybit first, then backups, so one blocked host does not stop Astra."""
 
+    RETRY_PRIMARY = 300     # seconds before trying Bybit again after falling back
+
     def __init__(self):
         self.good = 0
+        self.fell_back_at = 0.0
 
     @property
     def source(self):
@@ -36,6 +40,9 @@ class MultiSourceClient:
 
     def _try(self, kind, *args):
         errors = []
+        if self.good and time.time() - self.fell_back_at >= self.RETRY_PRIMARY:
+            self.good = 0
+            self.fell_back_at = time.time()
         order = list(range(self.good, len(SOURCES))) + list(range(0, self.good))
         for i in order:
             name, host = SOURCES[i]
@@ -44,6 +51,7 @@ class MultiSourceClient:
                 result = fn(host, *args)
                 if i != self.good:
                     self.good = i
+                    self.fell_back_at = time.time()
                     log.info("Market data now coming from: %s", name)
                 return result
             except ExchangeError as exc:

@@ -160,12 +160,19 @@ def connect(db_path):
     conn.executescript(SCHEMA)
     wanted = {"signals": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("decision_id", "INTEGER")],
               "trades": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("entry_order_id", "TEXT"),
-                         ("exit_order_id", "TEXT")]}
+                         ("exit_order_id", "TEXT"), ("parent_id", "INTEGER")]}
     for table, columns in wanted.items():   # migrate databases created by earlier versions
         have = [r["name"] for r in conn.execute("PRAGMA table_info(%s)" % table)]
         for col, decl in columns:
             if col not in have:
                 conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (table, col, decl))
+    # one row per finished POSITION: partial sells (parent_id set) are folded back into the trade they came from
+    conn.execute(
+        "CREATE VIEW IF NOT EXISTS closed_positions AS SELECT COALESCE(t.parent_id, t.id) AS id, t.environment AS environment, "
+        "MAX(t.strategy) AS strategy, SUM(t.pnl) AS pnl, SUM(t.fees) AS fees, MAX(t.closed_at) AS closed_at, "
+        "CASE WHEN COUNT(*) = 1 THEN MAX(t.r_multiple) WHEN SUM(t.qty * (t.entry_price - t.stop_loss)) > 0 THEN SUM(t.pnl) / SUM(t.qty * (t.entry_price - t.stop_loss)) "
+        "ELSE 0.0 END AS r_multiple FROM trades t WHERE t.status='closed' AND NOT EXISTS (SELECT 1 FROM trades p "
+        "WHERE p.id = t.parent_id AND p.status='open') GROUP BY COALESCE(t.parent_id, t.id), t.environment")
     conn.commit()
     return conn
 

@@ -20,6 +20,8 @@ SLIP = 0.0005
 
 
 CONFIRM_TRIES = 18
+FILL_TOLERANCE = 0.999
+TERMINAL = ("Filled", "PartiallyFilledCanceled", "Cancelled", "Rejected", "Deactivated")
 
 
 class FillUncertain(ExchangeError):
@@ -194,13 +196,10 @@ class DemoBroker(BrokerBase):
         return self.client.coin_balance("USDT")
 
     def equity(self, prices):
-        try:
-            return self.client.total_equity()
-        except ExchangeError:
-            total = 0.0
-            for t in self.open_trades():
-                total += t["qty"] * prices.get(t["symbol"], t["entry_price"])
-            return total
+        value = self.client.total_equity()               # raises ExchangeError: never guess equity without the cash
+        if value <= 0 and self.open_trades():
+            raise ExchangeError("Bybit returned no equity although trades are open")
+        return value
 
     def _place_and_confirm(self, symbol, side, qty_str):
         """Place a market order and wait for its fills. Returns (order_id, executions)."""
@@ -217,29 +216,39 @@ class DemoBroker(BrokerBase):
             if order_id is None:
                 raise ExchangeError("order not placed: %s" % exc)
         for i in range(CONFIRM_TRIES):                        # about 40 seconds, backing off: Bybit's fill list can lag
-            execs = self.confirm_order(symbol, side, order_id, use_summary=i >= 3)
+            execs = self.confirm_order(symbol, side, order_id, use_summary=i >= 3, expected=float(qty_str))
             if execs:
                 return order_id, execs
             self.sleep(min(0.8 + 0.25 * i, 3.0))
         raise FillUncertain("order %s was placed but its fill could not be confirmed yet" % order_id, order_id, link)
 
-    def confirm_order(self, symbol, side, order_id, use_summary=True):
-        """The fills of one order, or [] if Bybit does not show them yet. Falls back to Bybit's order summary."""
+    def confirm_order(self, symbol, side, order_id, use_summary=True, expected=None):
+        """The COMPLETE fills of one order, or [] if they cannot be established yet. A fill list that covers only part of
+        the order is not accepted until Bybit says the order is finished and the list matches what it executed."""
         base, quote = symbol.split("/")
         try:
             execs = self.client.executions(symbol, order_id)
         except ExchangeError:
             execs = []
-        if execs or not use_summary or not hasattr(self.client, "order_summary"):
+        got = sum(e["qty"] for e in execs)
+        if execs and expected and got >= expected * FILL_TOLERANCE:
             return execs
+        if not hasattr(self.client, "order_summary"):
+            return execs if not expected else []
+        if not use_summary:
+            return []
         try:
             s = self.client.order_summary(symbol, order_id)
         except ExchangeError:
             return []
-        if s and s.get("status") == "Filled" and s["qty"] > 0 and s["avg"] > 0:
-            return [{"qty": s["qty"], "price": s["avg"], "fee": s["fee"], "fee_coin": base if side == "Buy" else quote,
-                     "exec_id": "%s-summary" % order_id, "time": int(time.time() * 1000)}]
-        return []
+        if not s or s.get("status") not in TERMINAL or s["qty"] <= 0:
+            return []
+        if execs and got >= s["qty"] * FILL_TOLERANCE:
+            return execs
+        if s["avg"] <= 0:
+            return []
+        return [{"qty": s["qty"], "price": s["avg"], "fee": s["fee"], "fee_coin": base if side == "Buy" else quote,
+                 "exec_id": "%s-summary" % order_id, "time": int(time.time() * 1000)}]
 
     def open_position(self, signal, qty, signal_id=None):
         base, quote = signal.symbol.split("/")
@@ -293,7 +302,7 @@ class DemoBroker(BrokerBase):
         existing = self.conn.execute("SELECT id FROM trades WHERE entry_order_id=?", (order_id,)).fetchone()
         if existing:
             return existing["id"]
-        execs = self.confirm_order(signal.symbol, "Buy", order_id)
+        execs = self.confirm_order(signal.symbol, "Buy", order_id, expected=requested_qty)
         return self._record_buy(signal, signal_id, requested_qty, order_id, execs) if execs else None
 
     def adopt_buy(self, cand, signal_id=None, post_ledger=False):
@@ -331,12 +340,43 @@ class DemoBroker(BrokerBase):
             raise
         return self._record_sell(t, price, reason, order_id, execs, int((time.time() - started) * 1000), float(q))
 
+    def _still_sellable(self, symbol, qty, price):
+        """Is what is left a real position, or only rounding dust below the exchange minimum?"""
+        if qty <= 0:
+            return False
+        try:
+            rules = self.client.instrument_rules(symbol)
+        except ExchangeError:
+            return True                                  # unknown: keep it open rather than lose track of coins
+        q = float(floor_to_step(qty, rules["step"]))
+        return q > 0 and q >= rules["min_qty"] and q * price >= rules["min_amt"]
+
+    def _record_partial(self, t, sold, avg, fee_close, reason, order_id):
+        """Books only the sold part as its own closed row and leaves the rest open with its stop and target."""
+        share = sold / t["qty"]
+        entry_fee = t["fees"] * share
+        pnl = sold * avg - fee_close - (t["entry_price"] * sold + entry_fee)
+        risk = sold * (t["entry_price"] - t["stop_loss"])
+        with self.conn:                                  # both rows change together or not at all
+            self.conn.execute(
+                "INSERT INTO trades(signal_id, symbol, environment, strategy_version, strategy, side, qty, entry_price, "
+                "stop_loss, take_profit, expected_entry, opened_at, exit_price, closed_at, exit_reason, fees, slippage, pnl, "
+                "r_multiple, status, entry_order_id, exit_order_id, parent_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,datetime('now'),"
+                "?,?,?,?,?,'closed',?,?,?)",
+                (t["signal_id"], t["symbol"], t["environment"], t["strategy_version"], t["strategy"], t["side"], sold,
+                 t["entry_price"], t["stop_loss"], t["take_profit"], t["expected_entry"], t["opened_at"], avg, reason,
+                 entry_fee + fee_close, t["slippage"] * share, pnl, pnl / risk if risk > 0 else 0.0,
+                 t["entry_order_id"], order_id, t["id"]))
+            self.conn.execute("UPDATE trades SET qty=?, fees=?, slippage=? WHERE id=?",
+                              (t["qty"] - sold, t["fees"] - entry_fee, t["slippage"] * (1 - share), t["id"]))
+        return pnl
+
     def confirm_sell(self, trade_id, order_id, reason):
         t = self.conn.execute("SELECT * FROM trades WHERE id=? AND status='open' AND environment=?",
                               (trade_id, self.environment)).fetchone()
-        if t is None:
+        if t is None or self.conn.execute("SELECT 1 FROM trades WHERE exit_order_id=?", (order_id,)).fetchone():
             return None
-        execs = self.confirm_order(t["symbol"], "Sell", order_id)
+        execs = self.confirm_order(t["symbol"], "Sell", order_id, expected=t["qty"])
         return self._record_sell(t, t["entry_price"], reason, order_id, execs, 0, t["qty"]) if execs else None
 
     def _record_sell(self, t, price, reason, order_id, execs, latency, requested_qty):
@@ -348,7 +388,11 @@ class DemoBroker(BrokerBase):
             sum(e["fee"] for e in execs if e["fee_coin"] == base) * avg
         record_order(self.conn, self.environment, t["symbol"], "Sell", t["strategy"], float(q), price, sold, avg, fee,
                      latency, "filled" if sold >= float(q) * 0.99 else "partial", trade_id=t["id"], order_id=order_id, note=reason)
-        pnl = self._finalize_close(t, avg, fee, reason, proceeds=sold * avg, order_id=order_id)
+        left = t["qty"] - sold
+        if self._still_sellable(t["symbol"], left, avg):
+            pnl = self._record_partial(t, sold, avg, fee, reason, order_id)
+        else:
+            pnl = self._finalize_close(t, avg, fee, reason, proceeds=sold * avg, order_id=order_id)
         astra_accounting.record_fills(self.conn, self.environment, t["symbol"], "Sell", order_id, "", execs, t["id"])
         led.post_sell(self.conn, self.environment, t["symbol"], sold, avg,
                       sum(e["fee"] for e in execs if e["fee_coin"] == base),

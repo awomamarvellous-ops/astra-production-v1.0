@@ -63,8 +63,8 @@ def can_open(conn, settings, equity, symbol, environment, new_risk=0.0):
         return False, "weekly loss limit reached"
     n = settings.risk.max_consecutive_losses
     last = conn.execute(
-        "SELECT pnl, (julianday('now') - julianday(closed_at)) * 24 AS hours_ago FROM trades "
-        "WHERE status='closed' AND environment=? ORDER BY closed_at DESC, id DESC LIMIT ?", (environment, n)).fetchall()
+        "SELECT pnl, (julianday('now') - julianday(closed_at)) * 24 AS hours_ago FROM closed_positions "
+        "WHERE environment=? ORDER BY closed_at DESC, id DESC LIMIT ?", (environment, n)).fetchall()
     if len(last) == n and all(r["pnl"] <= 0 for r in last) and last[0]["hours_ago"] < settings.risk.loss_pause_hours:
         return False, "consecutive-loss pause (%d losses in a row)" % n
     return True, ""

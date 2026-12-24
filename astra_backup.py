@@ -49,6 +49,7 @@ class BackupManager:
     def __init__(self, api, chat_id, enabled=True):
         self.api, self.chat_id, self.enabled = api, chat_id, enabled
         self.restored_msg_id = None
+        self.restore_failed = False
         self.last_ok = None       # epoch seconds of last successful backup
         self.last_try = None      # epoch seconds of the last attempt (success or not)
         self.last_error = ""
@@ -67,7 +68,8 @@ class BackupManager:
                 return "fresh start (no backup found)"
             data = self.api.download_file(doc["file_id"])
             if not valid_db_bytes(data):
-                return "backup found but it failed validation - starting fresh"
+                self.restore_failed = True
+                return "backup found but it failed validation - starting STOPPED"
             folder = os.path.dirname(db_path)
             if folder:
                 os.makedirs(folder, exist_ok=True)
@@ -76,9 +78,14 @@ class BackupManager:
             self.restored_msg_id = pinned.get("message_id")
             return "restored from your pinned Telegram backup"
         except ExchangeError as exc:
-            return "restore failed (%s) - starting fresh" % exc
+            self.restore_failed = True
+            return "restore failed (%s) - starting STOPPED" % exc
 
     def attach(self, conn):
+        if self.restore_failed:                         # empty database: do not trade, do not replace the pinned backup
+            set_state(conn, "halted", "1")
+            set_state(conn, "halt_reason", "restore_failed")
+            set_state(conn, "backup_hold", "1")
         if self.restored_msg_id:
             set_state(conn, "backup_msg_id", self.restored_msg_id)
 
@@ -93,6 +100,9 @@ class BackupManager:
         if not self.enabled:
             return False
         self.last_try = time.time()
+        if get_state(conn, "backup_hold") == "1":
+            self.last_error = "backups are held after a failed restore; /resume releases them"
+            return False
         try:
             data = snapshot_bytes(conn)
             name = "astra-backup-%s.db" % time.strftime("%Y%m%d-%H%M", time.gmtime())

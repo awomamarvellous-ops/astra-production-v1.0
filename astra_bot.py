@@ -290,7 +290,7 @@ class Bot:
                 else:
                     pnl = self.broker.confirm_sell(p["trade_id"], p["order_id"], p["reason"])
                     if pnl is not None:
-                        self.say("RECOVERED: the %s sell was confirmed late. TRADE CLOSED by %s: %s" % (p["symbol"], p["reason"].replace("_", " "), _money(pnl)))
+                        self.say("RECOVERED (confirmed late): " + self.sell_message(p["trade_id"], p["symbol"], p["reason"].replace("_", " "), pnl))
                         self.check_daily_limit()
                         self.backup_now("trade recovered")
                         continue
@@ -310,6 +310,7 @@ class Bot:
         set_state(self.conn, "halt_reason", reason)
         self.risk_event("emergency_stop", text)
         set_state(self.conn, "halted", "1")
+        self.backup_now("emergency stop")
         self.say("ALERT: " + text + "\nEMERGENCY STOP: new orders are stopped. Check the Bybit app, then send /resume.")
 
     def backup_now(self, reason):
@@ -335,7 +336,11 @@ class Bot:
             "AND date(closed_at)=date('now')", (self.env,)).fetchone()[0]
 
     def check_daily_limit(self, eq=None):
-        eq = self.equity() if eq is None else eq
+        try:
+            eq = self.equity() if eq is None else eq
+        except ExchangeError as exc:
+            log.warning("daily limit not checked: %s", exc)
+            return
         limit = eq * self.s.risk.daily_loss_limit_pct / 100.0
         if self.realised_today() <= -limit:
             self.risk_event("daily_loss_limit", "realised %.2f" % self.realised_today())
@@ -444,7 +449,10 @@ class Bot:
             "/stop": self.cmd_stop, "/resume": self.cmd_resume,
         }
         fn = table.get(cmd)
-        reply = fn(args) if fn else "Unknown command. Send /help"
+        try:
+            reply = fn(args) if fn else "Unknown command. Send /help"
+        except ExchangeError as exc:
+            reply = "Could not read from the exchange, please try again: %s" % exc
         if reply:
             self.say(reply)
 
@@ -491,7 +499,7 @@ class Bot:
         n_open = len(self.broker.open_trades())
         _, dd = self.drawdown_info(eq)
         losses = 0
-        for row in self.conn.execute("SELECT pnl FROM trades WHERE status='closed' AND environment=? "
+        for row in self.conn.execute("SELECT pnl FROM closed_positions WHERE environment=? "
                                      "ORDER BY closed_at DESC, id DESC LIMIT 20", (self.env,)):
             if row["pnl"] > 0:
                 break
@@ -886,17 +894,19 @@ class Bot:
             return "Could not close %s: %s" % (sym, exc)
         self.check_daily_limit()
         self.backup_now("trade closed")
-        return "TRADE CLOSED %s manually. Result: %s" % (sym, _money(pnl))
+        return self.sell_message(row["id"], sym, "manual", pnl)
 
     def cmd_stop(self, a):
         self.risk_event("manual_stop", "emergency stop activated by owner")
         set_state(self.conn, "halted", "1")
+        self.backup_now("emergency stop")
         return ("EMERGENCY STOP ACTIVATED: no new orders. Open trades keep their stop-loss and target "
                 "(watched by Astra). /resume to restart.")
 
     def cmd_resume(self, a):
         set_state(self.conn, "halted", "0")
         set_state(self.conn, "halt_reason", "")
+        set_state(self.conn, "backup_hold", "0")
         note = ""
         if get_state(self.conn, "notified_maxdd") == "1":          # you accept the drawdown: measure from here
             try:
@@ -905,6 +915,7 @@ class Bot:
             except ExchangeError:
                 pass
             set_state(self.conn, "notified_maxdd", "0")
+        self.backup_now("resumed")
         return "New orders allowed again." + note
 
     def cmd_backup(self, a):
@@ -1294,7 +1305,7 @@ class Bot:
 
     def run_reconcile(self, auto=True):
         self.last_reconcile = time.time()
-        symbols = self.watchlist()
+        symbols = list(dict.fromkeys(self.watchlist() + [t["symbol"] for t in self.broker.open_trades()]))
         try:
             issues, checked = reconcile(self.conn, self.broker.client, self.env, symbols, self.live_prices(symbols))
         except ExchangeError as exc:
@@ -1356,7 +1367,11 @@ class Bot:
 
     # ---------- trading loop ----------
     def execute(self, sid, sig):
-        eq = self.equity()
+        try:
+            eq = self.equity()
+        except ExchangeError as exc:
+            self.set_signal_status(sid, "rejected", "could not read equity")
+            return self.say_limited("equityread", "Skipped %s: could not read the account balance (%s)." % (sig.symbol, exc))
         qty = position_size(eq, sig.entry, sig.stop_loss, self.s.risk.risk_per_trade_pct,
                             fee_rate=0.001 if self.s.risk.fee_aware_sizing else 0.0)
         try:
@@ -1416,12 +1431,23 @@ class Bot:
         except Exception:
             log.error("pending recovery failed:\n%s", traceback.format_exc())
         wl = self.watchlist()
+        # 1) protect every open position first, watched or not; one coin's failure never blocks another
+        for sym in list(dict.fromkeys(t["symbol"] for t in self.broker.open_trades())):
+            try:
+                self.check_exits(sym)
+            except FillUncertain as exc:
+                self.handle_uncertain(exc, sym)
+            except Exception as exc:
+                log.error("exit check failed %s:\n%s", sym, traceback.format_exc())
+                self.risk_event("exit_failed", str(exc)[:200], sym)
+                self.say_limited("exit_" + sym, "WARNING: could not check or close %s: %s. The position may be unprotected; "
+                                                "check the Bybit app." % (sym, str(exc)[:150]), every=900)
+        # 2) then look for new opportunities
         for sym, shadow in [(s, False) for s in wl] + [(s, True) for s in self.shadow_list() if s not in wl]:
             try:
                 if shadow:
                     self.scan(sym, shadow=True)               # records decisions and signals, never places an order
                     continue
-                self.check_exits(sym)
                 if not self.halted():
                     self.scan(sym)
             except FillUncertain as exc:
@@ -1429,7 +1455,7 @@ class Bot:
             except ExchangeError as exc:
                 log.warning("scan problem %s: %s", sym, exc)
                 failed = True
-                break
+                continue
             except Exception:
                 log.error("scan failed:\n%s", traceback.format_exc())
         self.track_connection(failed)
@@ -1451,10 +1477,20 @@ class Bot:
                 self.run_verify()
             if time.time() - self.last_reconcile >= RECONCILE_EVERY and self.guard.state != "unreachable":
                 self.run_reconcile(auto=True)
-        self.snapshot()
-        self.maybe_daily_audit()
+        try:
+            self.snapshot()
+            self.maybe_daily_audit()
+        except ExchangeError as exc:
+            log.warning("snapshot or audit skipped: %s", exc)
         if self.backup.due():
             self.backup_now("scheduled")
+
+    def sell_message(self, trade_id, sym, how, pnl):
+        t = self.conn.execute("SELECT qty, status FROM trades WHERE id=?", (trade_id,)).fetchone()
+        if t and t["status"] == "open":
+            return "PARTIAL SELL %s by %s: %s on the sold part. %.6g is STILL OPEN and still protected." % (
+                sym, how, _money(pnl), t["qty"])
+        return "TRADE CLOSED %s by %s: %s" % (sym, how, _money(pnl))
 
     def check_exits(self, sym):
         waiting = {p["trade_id"] for p in self.pending() if p["kind"] == "sell"}
@@ -1467,8 +1503,8 @@ class Bot:
         candles = [c for c in self.market.get_candles(sym, "15m", 6) if c["time"] >= opened_ms]
         for c in candles + [{"low": price, "high": price}]:
             done = self.broker.check_exits(sym, c)
-            for _, pnl, reason in done:
-                self.say("TRADE CLOSED %s by %s: %s" % (sym, reason.replace("_", " "), _money(pnl)))
+            for tid, pnl, reason in done:
+                self.say(self.sell_message(tid, sym, reason.replace("_", " "), pnl))
             if done:
                 self.check_daily_limit()
                 self.backup_now("trade closed")
