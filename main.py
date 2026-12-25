@@ -3,6 +3,7 @@ import logging
 import sys
 import time
 
+from astra_monitor import Monitor
 from astra_universe import book_slippage
 from astra_backup import BackupManager
 from astra_bot import Bot
@@ -70,6 +71,7 @@ def main():
 
     broker, broker_note, guard = build_broker(settings, conn)
     bot = Bot(settings, conn, api, MultiSourceClient(), broker, backup, guard)
+    bot.research = Monitor()                      # signal-only research; holds no broker
     bot.say("ASTRA v%s is online - %s.\nDatabase: %s.%s\nSend /status or /help" % (
         VERSION, broker.label, restore_note, ("\n" + broker_note) if broker_note else ""))
     bot.risk_event("startup", "v%s started; database: %s" % (VERSION, restore_note))

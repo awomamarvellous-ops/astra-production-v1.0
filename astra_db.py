@@ -150,6 +150,20 @@ CREATE TABLE IF NOT EXISTS decision_receipts (
 """
 
 
+RESEARCH_SCHEMA = (          # Stage 6: research records only, never joined to real trades
+    """CREATE TABLE IF NOT EXISTS regime_history(scope TEXT NOT NULL, timeframe TEXT NOT NULL, bar_time INTEGER NOT NULL,
+       version TEXT NOT NULL, label TEXT NOT NULL, data_ok INTEGER NOT NULL, record_json TEXT NOT NULL, explanation TEXT,
+       classified_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(scope, timeframe, bar_time, version))""",
+    """CREATE TABLE IF NOT EXISTS research_signals(id INTEGER PRIMARY KEY, strategy TEXT NOT NULL, version TEXT NOT NULL,
+       symbol TEXT NOT NULL, timeframe TEXT NOT NULL, signal_time INTEGER NOT NULL, ref_price REAL NOT NULL, entry REAL NOT NULL,
+       stop REAL NOT NULL, regime_json TEXT, features_json TEXT, portfolio_ok INTEGER NOT NULL, portfolio_reason TEXT,
+       qty REAL NOT NULL DEFAULT 0, late INTEGER NOT NULL DEFAULT 0, data_ok INTEGER NOT NULL DEFAULT 1,
+       status TEXT NOT NULL DEFAULT 'open', level REAL NOT NULL, peak REAL NOT NULL, exit_next INTEGER NOT NULL DEFAULT 0,
+       last_bar INTEGER NOT NULL, bars_held INTEGER NOT NULL DEFAULT 0, mfe_r REAL NOT NULL DEFAULT 0,
+       mae_r REAL NOT NULL DEFAULT 0, exit_time INTEGER, exit_price REAL, exit_reason TEXT, r REAL,
+       created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(strategy, version, symbol, signal_time))""")
+
+
 def connect(db_path):
     folder = os.path.dirname(db_path)
     if folder and db_path != ":memory:":
@@ -160,6 +174,8 @@ def connect(db_path):
         conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
     conn.execute(astra_intents.SCHEMA)
+    for statement in RESEARCH_SCHEMA:
+        conn.execute(statement)
     wanted = {"signals": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("decision_id", "INTEGER")],
               "trades": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("entry_order_id", "TEXT"),
                          ("exit_order_id", "TEXT"), ("parent_id", "INTEGER")]}

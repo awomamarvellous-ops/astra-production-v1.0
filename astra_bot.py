@@ -1,6 +1,7 @@
 """Layer 8: the Telegram control panel, the trading loop, alerts and safety monitors."""
 import json
 import astra_intents as intents
+import astra_monitor
 import logging
 import os
 import threading
@@ -68,6 +69,8 @@ HELP = (
     "/screen - best Bybit spot markets by turnover and spread (Bybit data only)\n"
     "/shadow add HYPE | remove | list - watch a coin without ever trading it\n"
     "/portfolio [days|all|FROM TO] - backtest the whole account under the live limits\n"
+    "/regime [COIN] - market regime and why (description only)\n"
+    "/research [csv|on|off] - signal-only forward test, no orders\n"
     "/coin LINK 4000 - order-book depth and slippage for a $ order\n"
     "/execution - fills, slippage, fees and rejects\n"
     "/incidents - restarts, stops, mismatches and other events\n"
@@ -96,6 +99,7 @@ class Bot:
     def __init__(self, settings, conn, api, market, broker, backup, guard=None):
         self.s, self.conn, self.api, self.market = settings, conn, api, market
         self.broker, self.backup, self.guard = broker, backup, guard
+        self.research = None          # Stage 6 signal-only monitor; set by main.py
         self.env = broker.environment
         self.offset = 0
         self.last_scan = 0.0
@@ -467,6 +471,7 @@ class Bot:
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
             "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/llm": self.cmd_llm, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/portfolio": lambda a: astra_research.cmd_portfolio(self, a),
+            "/regime": self.cmd_regime, "/research": self.cmd_research,
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
@@ -679,6 +684,25 @@ class Bot:
         return ("📚 %s order book\nBest bid %.6g | best ask %.6g | spread %.3f%%\nA $%.0f market buy would average %.6g "
                 "(slippage %.3f%%) and %s.\nAsk depth within 1%%: $%.0f\nA snapshot, not a promise: displayed depth can be cancelled." % (
                     sym, b["best_bid"], b["best_ask"], b["spread_pct"], usd, b["avg_price"], b["slippage_pct"], verdict, b["depth_1pct_usd"]))
+
+    def cmd_regime(self, a):
+        symbol = None
+        if a:
+            symbol = a[0].upper().replace("/USDT", "").replace("USDT", "") + "/USDT"
+        return astra_monitor.regime_text(self.conn, symbol)
+
+    def cmd_research(self, a):
+        word = a[0].lower() if a else ""
+        if word in ("on", "off"):
+            set_state(self.conn, "research_monitor", word)
+            return "Forward research monitor is %s. It never places orders." % word.upper()
+        if word == "csv":
+            self.api.send_document(self.s.owner_id, "research_signals.csv", astra_monitor.export_csv(self.conn),
+                                   "Hypothetical signals, not trades")
+            return "Sent."
+        note = self.research.note if self.research else "monitor not running"
+        state = get_state(self.conn, "research_monitor", "on")
+        return astra_monitor.summary(self.conn, note) + "\nMonitor: %s. /research csv | on | off" % state.upper()
 
     def cmd_execution(self, a):
         rows = self.conn.execute("SELECT * FROM execution_orders WHERE environment=?", (self.env,)).fetchall()
@@ -1509,6 +1533,11 @@ class Bot:
             self.maybe_daily_audit()
         except ExchangeError as exc:
             log.warning("snapshot or audit skipped: %s", exc)
+        if self.research is not None:                 # last, so research can never delay position protection
+            try:
+                self.research.step(self)
+            except Exception:
+                log.error("research monitor failed:\n%s", traceback.format_exc())
         if self.backup.due():
             self.backup_now("scheduled")
 

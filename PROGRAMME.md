@@ -8,8 +8,8 @@ Spot only, Bybit demo. Leverage is research-only and comes last. ML never places
 | 2 | Saved order intents, crash and timeout recovery, entry liquidity check | Code and offline tests done. Exchange-side stops NOT done |
 | 3 | Reliable history and realistic single-strategy backtest | Code and offline tests done (v1.9.0). Not yet run on real history |
 | 4 | Portfolio backtest and risk framework | Code and offline tests done (v1.10.0). Not yet run on real history |
-| 5 | New entry strategy research, including longer timeframes (rules in EVALUATION.md) | Next. Needs real history export |
-| 6 | Market regime classification and strategy suitability | Not started |
+| 5 | New entry strategy research | First round done (research/). No candidate passed every holdout rule. None added to the bot |
+| 6 | Market regimes and strategy suitability | Done offline (v1.11.0): classifier and signal-only monitor. No filter passed. See docs/STAGE6_REPORT.md |
 | 7 | Adaptive exits: break-even, trailing, partials, early and time exits | Not started |
 | 8 | ML suite, advisory only | Not started |
 | 9 | Botler and remaining architecture | Not started |
@@ -73,7 +73,7 @@ Modular interfaces for new strategies, models and exchanges are introduced in th
 1. Wait for any running backtest to finish: deploying restarts the bot.
 2. Check /status shows no orders pending, then send /backup.
 3. Upload the files from the ZIP to the root of the GitHub repository (same names overwrite) and commit.
-4. After Render redeploys, send /status (v1.10.0), /positions and /reconcile.
+4. After Render redeploys, send /status (v1.11.0), then /regime and /research, /positions and /reconcile.
 
 ## Rollback
 Re-upload the previous files. The added column and view do no harm to v1.6.1, but it would count partial-sell slices as separate trades.
