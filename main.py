@@ -3,6 +3,7 @@ import logging
 import sys
 import time
 
+from astra_universe import book_slippage
 from astra_backup import BackupManager
 from astra_bot import Bot
 from astra_brokers import DemoBroker, SimBroker
@@ -24,7 +25,9 @@ def build_broker(settings, conn):
         if settings.bybit_key and settings.bybit_secret:
             client = DemoClient(settings.bybit_key, settings.bybit_secret)
             guard = AccountGuard(conn, client)
-            return DemoBroker(conn, settings.strategy.version, client, guard=guard), "", guard
+            return DemoBroker(conn, settings.strategy.version, client, guard=guard, book=book_slippage,
+                              max_spread_pct=settings.risk.max_spread_pct,
+                              max_slippage_pct=settings.risk.max_slippage_pct), "", guard
         return SimBroker(conn, settings.strategy.version), \
             "Bybit demo keys not set, so Astra is using its own simulation.", None
     return SimBroker(conn, settings.strategy.version), "", None

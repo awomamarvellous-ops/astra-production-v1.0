@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 ALLOWED_ENVIRONMENTS = ("simulation", "exchange_demo")
 ALLOWED_MODES = ("manual", "auto")
 
@@ -50,6 +50,8 @@ class RiskConfig:
     max_drawdown_pct: float = 10.0
     max_exposure_pct: float = 80.0
     fee_aware_sizing: bool = True
+    max_spread_pct: float = 0.30
+    max_slippage_pct: float = 0.30
 
 
 @dataclass(frozen=True)

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 import astra_accounting
+import astra_intents as intents
 import astra_ledger as led
 from astra_data import record_order
 from astra_db import get_state, set_state
@@ -165,8 +166,10 @@ class DemoBroker(BrokerBase):
     environment = "exchange_demo"
     label = "Bybit demo account"
 
-    def __init__(self, conn, strategy_version, client, sleep=time.sleep, guard=None):
+    def __init__(self, conn, strategy_version, client, sleep=time.sleep, guard=None, book=None,
+                 max_spread_pct=0.30, max_slippage_pct=0.30):
         super().__init__(conn, strategy_version)
+        self.book, self.max_spread_pct, self.max_slippage_pct = book, max_spread_pct, max_slippage_pct
         self.client = client
         self.sleep = sleep
         self.guard = guard
@@ -201,20 +204,51 @@ class DemoBroker(BrokerBase):
             raise ExchangeError("Bybit returned no equity although trades are open")
         return value
 
-    def _place_and_confirm(self, symbol, side, qty_str):
+    def liquidity_problem(self, symbol, usd):
+        """Why a market BUY of this size should not be sent, or ''. Entries only: exits are never blocked."""
+        if self.book is None:
+            return ""
+        try:
+            b = self.book(symbol, usd)
+        except ExchangeError as exc:
+            return "order book could not be read (%s)" % exc
+        if not b["complete"]:
+            return "order book too thin for a $%.0f order" % usd
+        if b["spread_pct"] > self.max_spread_pct:
+            return "spread %.2f%% is above the %.2f%% limit" % (b["spread_pct"], self.max_spread_pct)
+        if b["slippage_pct"] > self.max_slippage_pct:
+            return "estimated slippage %.2f%% is above the %.2f%% limit" % (b["slippage_pct"], self.max_slippage_pct)
+        return ""
+
+    def order_dead(self, symbol, order_id):
+        """True only when Bybit says the order is finished and nothing was executed."""
+        if not hasattr(self.client, "order_summary"):
+            return False
+        try:
+            s = self.client.order_summary(symbol, order_id)
+        except ExchangeError:
+            return False
+        return bool(s) and s.get("status") in TERMINAL and s["qty"] <= 0
+
+    def _place_and_confirm(self, symbol, side, qty_str, **context):
         """Place a market order and wait for its fills. Returns (order_id, executions)."""
+        if intents.has_pending(self.conn, self.environment, symbol):
+            raise ExchangeError("an earlier %s order is still unresolved; not sending another" % symbol)
         link = new_link_id()
+        intents.begin(self.conn, self.environment, link, symbol, side, float(qty_str), **context)
         try:
             order_id = self.client.market_order(symbol, side, qty_str, link)
-        except BybitAPIError:
+        except BybitAPIError as exc:                  # Bybit answered and refused: nothing was placed
+            intents.fail(self.conn, link, str(exc))
             raise
         except ExchangeError as exc:  # network trouble: did the order go through?
             try:
                 order_id = self.client.find_order(symbol, link)
             except ExchangeError:
                 raise FillUncertain("order may have been placed but could not be checked: %s" % exc, None, link)
-            if order_id is None:
-                raise ExchangeError("order not placed: %s" % exc)
+            if order_id is None:                      # not visible yet is NOT proof that it was never placed
+                raise FillUncertain("the connection failed and Bybit does not show the order yet: %s" % exc, None, link)
+        intents.set_order(self.conn, link, order_id)
         for i in range(CONFIRM_TRIES):                        # about 40 seconds, backing off: Bybit's fill list can lag
             execs = self.confirm_order(symbol, side, order_id, use_summary=i >= 3, expected=float(qty_str))
             if execs:
@@ -267,7 +301,12 @@ class DemoBroker(BrokerBase):
                 self.last_error = "order below the exchange minimum size"
                 return None
             started = time.time()
-            order_id, execs = self._place_and_confirm(signal.symbol, "Buy", fmt_decimal(q))
+            why = self.liquidity_problem(signal.symbol, float(q) * signal.entry)
+            if why:
+                self.last_error = why
+                return None
+            order_id, execs = self._place_and_confirm(signal.symbol, "Buy", fmt_decimal(q), expected=signal.entry,
+                                                      signal_id=signal_id, signal=signal)
             latency = int((time.time() - started) * 1000)
         except FillUncertain as exc:
             record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), float(q),
@@ -295,6 +334,7 @@ class DemoBroker(BrokerBase):
         record_order(self.conn, self.environment, signal.symbol, "Buy", getattr(signal, "strategy", ""), requested_qty,
                      signal.entry, got, avg, fee_value, latency, "filled" if got >= requested_qty * 0.99 else "partial",
                      trade_id=tid, order_id=order_id)
+        intents.done(self.conn, order_id, avg, got, latency)
         return tid
 
     def confirm_buy(self, signal, signal_id, order_id, requested_qty):
@@ -334,7 +374,8 @@ class DemoBroker(BrokerBase):
             raise ExchangeError("remaining %s amount is below the exchange minimum; close it in the Bybit app" % base)
         started = time.time()
         try:
-            order_id, execs = self._place_and_confirm(t["symbol"], "Sell", fmt_decimal(q))
+            order_id, execs = self._place_and_confirm(t["symbol"], "Sell", fmt_decimal(q), expected=price,
+                                                      trade_id=t["id"], reason=reason)
         except FillUncertain as exc:
             exc.trade_id, exc.reason = t["id"], reason
             raise
@@ -397,4 +438,5 @@ class DemoBroker(BrokerBase):
         led.post_sell(self.conn, self.environment, t["symbol"], sold, avg,
                       sum(e["fee"] for e in execs if e["fee_coin"] == base),
                       sum(e["fee"] for e in execs if e["fee_coin"] != base), trade_id=t["id"], order_id=order_id)
+        intents.done(self.conn, order_id, avg, sold, latency)
         return pnl

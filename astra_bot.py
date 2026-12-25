@@ -1,5 +1,6 @@
 """Layer 8: the Telegram control panel, the trading loop, alerts and safety monitors."""
 import json
+import astra_intents as intents
 import logging
 import os
 import threading
@@ -245,69 +246,91 @@ class Bot:
         return self.broker.equity(self.live_prices([t["symbol"] for t in trades]))
 
     def pending(self):
-        try:
-            return json.loads(get_state(self.conn, "pending_orders", "[]") or "[]")
-        except ValueError:
-            return []
-
-    def save_pending(self, items):
-        set_state(self.conn, "pending_orders", json.dumps(items))
+        """Orders sent (or about to be sent) whose outcome is not recorded yet. Read from the database, so it survives a crash."""
+        return intents.pending(self.conn, self.env)
 
     def handle_uncertain(self, exc, symbol, sig=None, sid=None, qty=None):
-        """An order reached the exchange but its fill is not confirmed. Remember it so Astra can finish the job later."""
-        recoverable = bool(getattr(exc, "order_id", None))
-        if recoverable and getattr(exc, "trade_id", None):
-            self.save_pending(self.pending() + [{"kind": "sell", "trade_id": exc.trade_id, "order_id": exc.order_id,
-                                                  "reason": exc.reason or "exit", "symbol": symbol, "ts": time.time()}])
-        elif recoverable and sig is not None:
-            self.save_pending(self.pending() + [{"kind": "buy", "sid": sid, "order_id": exc.order_id, "symbol": symbol, "qty": qty,
-                                                  "entry": sig.entry, "stop": sig.stop_loss, "target": sig.take_profit, "score": sig.score,
-                                                  "strategy": sig.strategy, "reasoning": sig.reasoning, "regime": sig.regime, "ts": time.time()}])
-        self.alert_and_halt("%s: %s." % (symbol, exc) + (" Astra keeps checking Bybit and will record it by itself; trading resumes "
-                                                          "automatically once it does." if recoverable else
-                                                          " Astra cannot find the order id; check the Bybit app, then send /adopt."),
-                            reason="pending_fill" if recoverable else "uncertain_order")
+        """The order may be on the exchange. It is already saved as an intent; stop new entries until it is settled."""
+        self.backup_now("unconfirmed order")
+        self.alert_and_halt("%s: %s. Astra keeps checking Bybit and will record it by itself; trading resumes automatically "
+                            "once it is settled." % (symbol, exc), reason="pending_fill")
+
+    def import_old_pending(self):
+        """Orders that v1.7.0 or earlier left unconfirmed become intents."""
+        old = json.loads(get_state(self.conn, "pending_orders", "[]") or "[]")
+        for p in old:
+            link = "old-" + p["order_id"]
+            sig = None
+            if p["kind"] == "buy":
+                sig = Signal(p["symbol"], "1h", p["score"], p["entry"], p["stop"], p["target"], 2.0, p.get("regime", ""),
+                             p.get("reasoning", ""), True, "", p.get("strategy", "trend_momentum"))
+            t = self.conn.execute("SELECT qty FROM trades WHERE id=?", (p.get("trade_id"),)).fetchone()
+            intents.begin(self.conn, self.env, link, p["symbol"], "Buy" if sig else "Sell", p.get("qty") or (t["qty"] if t else 0),
+                          trade_id=p.get("trade_id"), signal_id=p.get("sid"), reason=p.get("reason", ""), signal=sig)
+            intents.set_order(self.conn, link, p["order_id"])
+        if old:
+            set_state(self.conn, "pending_orders", "[]")
 
     def recover_pending(self):
+        self.import_old_pending()
         items = self.pending()
         if not items:
             return
-        keep = []
         for p in items:
+            symbol, link, order_id = p["symbol"], p["link"], p["order_id"]
             try:
-                if p["kind"] == "buy":
-                    sig = Signal(p["symbol"], "1h", p["score"], p["entry"], p["stop"], p["target"], 2.0, p.get("regime", ""),
-                                 p.get("reasoning", ""), True, "", p.get("strategy", "trend_momentum"))
-                    tid = self.broker.confirm_buy(sig, p.get("sid"), p["order_id"], p["qty"])
+                if not order_id:
+                    order_id = self.broker.client.find_order(symbol, link)
+                    if order_id:
+                        intents.set_order(self.conn, link, order_id)
+                    else:
+                        intents.looked(self.conn, link)
+                        if p["lookups"] >= 4 and p["age"] >= 600:
+                            intents.fail(self.conn, link, "not found on Bybit after repeated checks")
+                            self.say("The %s %s order never appeared on Bybit, so Astra treats it as not placed. "
+                                     "Please confirm in the Bybit app." % (symbol, p["side"]))
+                        continue
+                if self.broker.order_dead(symbol, order_id):
+                    intents.fail(self.conn, link, "finished with nothing executed")
+                    self.say("The %s %s order finished without filling." % (symbol, p["side"]))
+                    continue
+                if p["side"] == "Buy":
+                    sig = Signal(**json.loads(p["signal_json"]))
+                    tid = self.broker.confirm_buy(sig, p["signal_id"], order_id, p["qty"])
                     if tid:
-                        if p.get("sid"):
-                            self.set_signal_status(p["sid"], "executed")
+                        intents.done(self.conn, order_id, self.conn.execute(
+                            "SELECT entry_price FROM trades WHERE id=?", (tid,)).fetchone()[0], p["qty"])
+                        if p["signal_id"]:
+                            self.set_signal_status(p["signal_id"], "executed")
                         t = self.conn.execute("SELECT * FROM trades WHERE id=?", (tid,)).fetchone()
                         self.say("RECOVERED: the %s buy was confirmed late and is now recorded.\nQty %.6g at %.6g | Stop %.6g | Target %.6g"
-                                 % (p["symbol"], t["qty"], t["entry_price"], t["stop_loss"], t["take_profit"]))
+                                 % (symbol, t["qty"], t["entry_price"], t["stop_loss"], t["take_profit"]))
                         self.backup_now("trade recovered")
-                        continue
                 else:
-                    pnl = self.broker.confirm_sell(p["trade_id"], p["order_id"], p["reason"])
+                    pnl = self.broker.confirm_sell(p["trade_id"], order_id, p["reason"])
                     if pnl is not None:
-                        self.say("RECOVERED (confirmed late): " + self.sell_message(p["trade_id"], p["symbol"], p["reason"].replace("_", " "), pnl))
+                        self.say("RECOVERED (confirmed late): " + self.sell_message(p["trade_id"], symbol, p["reason"].replace("_", " "), pnl))
                         self.check_daily_limit()
                         self.backup_now("trade recovered")
-                        continue
+                    elif self.conn.execute("SELECT 1 FROM trades WHERE exit_order_id=?", (order_id,)).fetchone():
+                        intents.done(self.conn, order_id, None, p["qty"])
             except ExchangeError as exc:
                 log.warning("pending order not confirmed yet: %s", exc)
-            keep.append(p)
-            if time.time() - p["ts"] > 7200:
-                self.notify_once("stuck_%s" % p["order_id"], "Still cannot confirm the %s %s order after 2 hours. Check the Bybit app, "
-                                                              "then send /adopt." % (p["symbol"], p["kind"]))
-        self.save_pending(keep)
+        keep = self.pending()
+        for p in keep:
+            if p["age"] > 7200:
+                self.notify_once("stuck_%s" % p["link"], "Still cannot confirm the %s %s order after 2 hours. Check the Bybit app, "
+                                                              "then send /adopt." % (p["symbol"], p["side"]))
+        if keep and not self.halted():                  # found after a restart
+            self.alert_and_halt("An order from before a restart is not settled yet.", reason="pending_fill")
         if not keep and get_state(self.conn, "halt_reason") == "pending_fill":
             set_state(self.conn, "halted", "0")
             set_state(self.conn, "halt_reason", "")
-            self.say("Trading resumed: the unconfirmed order is now recorded.")
+            self.say("Trading resumed: the unconfirmed order is now settled.")
 
     def alert_and_halt(self, text, reason=""):
-        set_state(self.conn, "halt_reason", reason)
+        if not (reason == "pending_fill" and self.halted()):
+            set_state(self.conn, "halt_reason", reason)
         self.risk_event("emergency_stop", text)
         set_state(self.conn, "halted", "1")
         self.backup_now("emergency stop")
@@ -657,8 +680,9 @@ class Bot:
 
     def cmd_execution(self, a):
         rows = self.conn.execute("SELECT * FROM execution_orders WHERE environment=?", (self.env,)).fetchall()
+        waiting = len(self.pending())
         if not rows:
-            return "No orders recorded yet."
+            return "No orders recorded yet. Unresolved orders: %d" % waiting
         filled = [r for r in rows if r["status"] in ("filled", "partial")]
         slips = sorted(r["slippage_pct"] for r in filled if r["slippage_pct"] is not None)
         lat = [r["latency_ms"] for r in filled if r["latency_ms"]]
@@ -666,7 +690,7 @@ class Bot:
         fees = sum(r["fee"] or 0 for r in filled)
         p95 = slips[int(0.95 * (len(slips) - 1))] if slips else 0.0
         count = lambda s: sum(1 for r in rows if r["status"] == s)
-        return ("⚙ Execution quality (%s)\nOrders %d: filled %d, partial %d, rejected %d, unconfirmed %d\n"
+        return "Unresolved orders right now: %d\n" % waiting + ("⚙ Execution quality (%s)\nOrders %d: filled %d, partial %d, rejected %d, unconfirmed %d\n"
                 "Slippage vs expected price: average %+.3f%%, 95th percentile %+.3f%%, worst %+.3f%% (positive = worse for you)\n"
                 "Fees $%.2f on $%.0f traded (%.3f%%)\nAverage fill time %s") % (
             self.broker.label, len(rows), count("filled"), count("partial"), count("rejected"), count("uncertain"),
@@ -899,6 +923,7 @@ class Bot:
     def cmd_stop(self, a):
         self.risk_event("manual_stop", "emergency stop activated by owner")
         set_state(self.conn, "halted", "1")
+        set_state(self.conn, "halt_reason", "manual")
         self.backup_now("emergency stop")
         return ("EMERGENCY STOP ACTIVATED: no new orders. Open trades keep their stop-loss and target "
                 "(watched by Astra). /resume to restart.")
@@ -1493,7 +1518,7 @@ class Bot:
         return "TRADE CLOSED %s by %s: %s" % (sym, how, _money(pnl))
 
     def check_exits(self, sym):
-        waiting = {p["trade_id"] for p in self.pending() if p["kind"] == "sell"}
+        waiting = {p["trade_id"] for p in self.pending() if p["side"] == "Sell"}
         row = next((t for t in self.broker.open_trades() if t["symbol"] == sym and t["id"] not in waiting), None)
         if not row:
             return

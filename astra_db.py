@@ -1,4 +1,5 @@
 """Layer 3: SQLite persistence. Every signal (taken or rejected) and trade is stored."""
+import astra_intents
 import os
 import sqlite3
 
@@ -158,6 +159,7 @@ def connect(db_path):
     if db_path != ":memory:":
         conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
+    conn.execute(astra_intents.SCHEMA)
     wanted = {"signals": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("decision_id", "INTEGER")],
               "trades": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("entry_order_id", "TEXT"),
                          ("exit_order_id", "TEXT"), ("parent_id", "INTEGER")]}
