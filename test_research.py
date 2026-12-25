@@ -111,10 +111,10 @@ class Engine(unittest.TestCase):
         trades, _ = bt.run_symbol("X/USDT", bars, self.strategy_at(300, bars), None)
         self.assertEqual(trades[0]["reason"], "stop")
 
-    def test_one_position_at_a_time_and_open_trade_at_the_end_is_not_counted(self):
+    def test_one_position_at_a_time_and_open_trade_at_the_end_is_valued_at_the_last_close(self):
         bars = self.flat_bars(320)
         trades, still = bt.run_symbol("X/USDT", bars, self.strategy_at(318, bars), None)
-        self.assertEqual(trades, [])
+        self.assertEqual([t["reason"] for t in trades], ["end"])
         self.assertTrue(still)
         calls = []
 
@@ -198,7 +198,7 @@ class Commands(unittest.TestCase):
             c = c1[-1]["close"]
             return SimpleNamespace(accepted=go, entry=c, stop_loss=c * 0.98, take_profit=c * 1.04, score=80, strategy="daily", reject_reason="")
         reply = astra_research.cmd_backtest(self.bot, ["30"], strategies={"daily": every_day}, regime_fn=lambda c1, c4: "testregime")
-        self.assertIn("Backtest started on 3 coins, 30 days", reply)
+        self.assertIn("Backtest started on 3 coins, requested the last 30 days", reply)
         self.assertIn("already running", astra_research.cmd_backtest(self.bot, ["30"], strategies={"daily": every_day}))
         self.wait()
         report = [m for m in self.sent if m.startswith("🧪")][0]
@@ -220,6 +220,74 @@ class Commands(unittest.TestCase):
         astra_research.cmd_backtest(self.bot, ["30"], strategies={"x": broken}, regime_fn=lambda a, b: "")
         self.wait()
         self.assertTrue(any("backtest failed" in m for m in self.sent))
+
+    def test_report_states_what_was_really_covered(self):
+        astra_research.cmd_data(self.bot, ["load", "40"], get=self.get)
+        self.wait()
+        self.sent.clear()
+        quiet = lambda *a: SimpleNamespace(accepted=False, strategy="q", reject_reason="")
+        astra_research.cmd_backtest(self.bot, ["3000"], strategies={"q": quiet}, regime_fn=lambda a, b: "")
+        self.wait()
+        text = "\n".join(self.sent)
+        self.assertIn("requested the last 3000 days", text)
+        self.assertIn("% of the requested period", text)
+
+
+class Periods(unittest.TestCase):
+    def test_nothing_is_silently_replaced(self):
+        p = astra_research.parse_period
+        self.assertEqual(p([])[0], ("days", 120))
+        self.assertEqual(p(["all"])[0], ("all",))
+        self.assertEqual(p(["9999"])[0], ("days", 9999))
+        self.assertEqual(p(["365", "nogate"])[:2], (("days", 365), False))
+        self.assertEqual(p(["2024-01-01", "2024-12-31"])[0][0], "range")
+        for bad in (["3000d"], ["5"], ["2024-13-01", "2024-12-31"], ["a", "b", "c"]):
+            self.assertIsNone(p(bad)[0])
+            self.assertTrue(p(bad)[2])
+
+
+class Realism(unittest.TestCase):
+    def bars(self):
+        return [{"time": i * H, "open": 100.0, "high": 100.2, "low": 99.8, "close": 100.0, "volume": 1.0} for i in range(320)]
+
+    def once(self, when):
+        return lambda s, c1, c4, cfg: SimpleNamespace(accepted=c1[-1]["time"] == when * H, entry=100.0, stop_loss=98.0,
+                                                      take_profit=104.0, score=1, strategy="f", reject_reason="")
+
+    def test_gap_through_the_stop_fills_at_the_open(self):
+        bars = self.bars()
+        bars[302].update(open=80.0, high=81.0, low=79.0, close=80.0)
+        t = bt.run_symbol("X", bars, self.once(300), None)[0][0]
+        self.assertAlmostEqual(t["exit"], 80.0 * (1 - bt.SLIP))
+        self.assertLess(t["r"], -5)
+
+    def test_entry_is_the_next_open_with_levels_moved_along(self):
+        bars = self.bars()
+        bars[301].update(open=101.0, high=101.2, low=100.8, close=101.0)
+        t = bt.run_symbol("X", bars, self.once(300), None)[0][0]
+        self.assertAlmostEqual(t["entry"], 101.0 * (1 + bt.SLIP))
+        self.assertEqual((t["stop"], t["target"], t["entry_time"]), (99.0, 105.0, 301 * H))
+
+    def test_no_entry_across_a_data_gap(self):
+        bars = self.bars()
+        del bars[301]
+        self.assertEqual(bt.run_symbol("X", bars, self.once(300), None)[0], [])
+
+
+class DataQuality(unittest.TestCase):
+    def test_impossible_candles_are_refused_and_holes_are_repaired(self):
+        self.assertFalse(hist.valid_bar(0, 10, 9, 8, 10, 1))                        # high below open
+        self.assertFalse(hist.valid_bar(5, 10, 11, 9, 10, 1))                       # not on the hour
+        self.assertFalse(hist.valid_bar(0, float("nan"), 11, 9, 10, 1))
+        now = 1_800_000_000_000 - 1_800_000_000_000 % H
+        series, db = make_series(2000, now - H), hist.connect_history(":memory:")
+        hist.load_symbol(db, "X/USDT", 60, get=fake_get(series), now_ms=now, sleep=lambda x: None)
+        times = [b["time"] for b in hist.load_candles(db, "X/USDT")]
+        db.execute("DELETE FROM bars WHERE ts>=? AND ts<=?", (times[100], times[400]))
+        db.execute("UPDATE bars SET high=0 WHERE ts=?", (times[600],))
+        hist.load_symbol(db, "X/USDT", 60, get=fake_get(series), now_ms=now, sleep=lambda x: None)
+        c = hist.coverage(hist.load_candles(db, "X/USDT"))
+        self.assertEqual((c["missing"], c["invalid"], c["bars"]), (0, 0, len(times)))
 
 
 class RegimeGate(unittest.TestCase):

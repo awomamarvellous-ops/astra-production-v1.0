@@ -4,16 +4,16 @@ Spot only, Bybit demo. Leverage is research-only and comes last. ML never places
 
 | Stage | Content | Status |
 |---|---|---|
-| 1 | Position protection, partial sells, safe equity, surviving restarts | Code and offline tests done (v1.7.0). Not yet run against Bybit demo |
-| 2 | Saved order intents, crash and timeout recovery, entry liquidity check | Code and offline tests done (v1.8.0). Exchange-side stops NOT done. Not yet run against Bybit demo |
-| 3 | Honest data and backtest: gap repair, candle checks, coverage report, date ranges, gap fills, regime gate, fair benchmark | Not started |
-| 4 | Portfolio backtest, risk and correlation intelligence, position sizing | Not started |
-| 5 | Market regime classification and strategy suitability | Not started |
-| 6 | Adaptive exits: break-even, trailing, partials, early and time exits, each tested separately | Not started |
-| 7 | Strategy selection and entry quality | Not started |
-| 8 | ML suite: data, features, walk-forward, versioning, monitoring (advisory only) | Not started |
-| 9 | Botler: knows code, config, research, history and incidents; read-only | Not started |
-| 10 | Spot margin and perpetual futures research, simulation only, separate modules | Not started |
+| 1 | Position protection, partial sells, safe equity, surviving restarts | Code and offline tests done |
+| 2 | Saved order intents, crash and timeout recovery, entry liquidity check | Code and offline tests done. Exchange-side stops NOT done |
+| 3 | Reliable history and realistic single-strategy backtest | Code and offline tests done (v1.9.0). Not yet run on real history |
+| 4 | Portfolio backtest and risk framework: capital, positions, exposure, order minimums, correlation | Next |
+| 5 | New entry strategy research, including longer timeframes (rules in EVALUATION.md) | Not started |
+| 6 | Market regime classification and strategy suitability | Not started |
+| 7 | Adaptive exits: break-even, trailing, partials, early and time exits | Not started |
+| 8 | ML suite, advisory only | Not started |
+| 9 | Botler and remaining architecture | Not started |
+| 10 | Spot margin and perpetual futures research, simulation only | Not started |
 | 11 | Integration, documentation, migrations, recovery guide, final ZIP | Not started |
 
 Modular interfaces for new strategies, models and exchanges are introduced in the stage that first needs them.
@@ -36,6 +36,22 @@ Modular interfaces for new strategies, models and exchanges are introduced in th
 - /execution also shows unresolved orders.
 - Database: adds the order_intents table. Pending orders from older versions are imported.
 
+## Stage 3: what changed
+- /backtest [days | all | FROM TO] [nogate]. Unreadable input is refused; nothing is silently replaced.
+- The report states the real period and, per coin, dates, days, missing hours and the share of the request covered.
+- Entry at the next hour's open with stop and target moved along; no entry across a data gap; a gap through the stop fills at
+  the open; trades open at the end are valued at the last close.
+- The live regime gate applies by default. Blind entry uses the same rules and eligible hours; its stop and target stay
+  fixed at 1.5xATR and 2R.
+- Downloads refuse impossible candles, replace stored bad ones and refill holes. /data load all is supported.
+- Results are not comparable with earlier backtests, because the fill rules changed.
+
+## Stage 3: limits
+- Only 1h candles are downloaded; 4h is built from them and daily can be. 1, 5, 15 and 30 minute data is not collected.
+- Slippage is a flat 0.04% per side including spread. Order-book depth and partial fills are not simulated.
+- Portfolio limits and order minimums arrive in stage 4.
+- history.db is not backed up; a free host may lose it on restart.
+
 ## Known limits
 - Stops are still watched by Astra, not resting on the exchange. A sleeping or stalled host leaves positions unprotected.
 - Realised profit from a partial sell shows in money totals at once, in win-rate statistics when the position closes.
@@ -46,7 +62,7 @@ Modular interfaces for new strategies, models and exchanges are introduced in th
 1. Wait for any running backtest to finish: deploying restarts the bot.
 2. Check /status shows no orders pending, then send /backup.
 3. Upload the files from the ZIP to the root of the GitHub repository (same names overwrite) and commit.
-4. After Render redeploys, send /status (v1.8.0), /positions and /reconcile.
+4. After Render redeploys, send /status (v1.9.0), /positions and /reconcile.
 
 ## Rollback
 Re-upload the previous files. The added column and view do no harm to v1.6.1, but it would count partial-sell slices as separate trades.

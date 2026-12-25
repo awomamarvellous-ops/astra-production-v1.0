@@ -1,5 +1,6 @@
 """Layer 13a: free historical candles from Bybit's public API, kept in a separate file (history.db) so the
 pinned Telegram backup of Astra's real records never grows with market data. It can always be downloaded again."""
+import math
 import os
 import sqlite3
 import time
@@ -26,6 +27,48 @@ def _default_get():
     return bybit_public
 
 
+def valid_bar(ts, o, h, l, c, v):
+    """A candle that could really have happened: on the hour, positive finite prices, high and low enclosing open and close."""
+    values = (o, h, l, c, v)
+    if any(x is None or not math.isfinite(x) for x in values):
+        return False
+    return ts % H == 0 and min(o, h, l, c) > 0 and v >= 0 and h >= max(o, c, l) and l <= min(o, c)
+
+
+def find_gaps(hist, symbol):
+    """Missing hour ranges (first missing, last missing) inside what is stored."""
+    times = [r[0] for r in hist.execute("SELECT ts FROM bars WHERE symbol=? ORDER BY ts", (symbol,))]
+    return [(a + H, b - H) for a, b in zip(times, times[1:]) if b - a > H]
+
+
+def _fetch(hist, get, symbol, lo, hi, sleep, pause):
+    added, end = 0, hi
+    while end >= lo:
+        rows = _page(get, symbol, lo, end)
+        if not rows:
+            break
+        keep = [r for r in rows if lo <= r[0] <= hi and valid_bar(*r)]
+        before = hist.total_changes
+        hist.executemany("INSERT OR IGNORE INTO bars VALUES(?,?,?,?,?,?,?)", [(symbol,) + r for r in keep])
+        hist.commit()
+        added += hist.total_changes - before
+        oldest = min(r[0] for r in rows)
+        if oldest >= end or len(rows) < 1000:             # no progress, or we reached the start of the market's history
+            break
+        end = oldest - H
+        sleep(pause)                                      # be polite to Bybit's rate limits
+    return added
+
+
+def coverage(candles):
+    """What a list of hourly candles really covers."""
+    if not candles:
+        return {"bars": 0, "days": 0.0, "missing": 0, "first": None, "last": None, "invalid": 0}
+    return {"bars": len(candles), "days": len(candles) / 24, "missing": count_gaps(candles),
+            "first": candles[0]["time"], "last": candles[-1]["time"],
+            "invalid": sum(not valid_bar(c["time"], c["open"], c["high"], c["low"], c["close"], c["volume"]) for c in candles)}
+
+
 def _page(get, symbol, start_ms, end_ms):
     res = get("/v5/market/kline", {"category": "spot", "symbol": symbol.replace("/", ""), "interval": "60",
                                    "start": int(start_ms), "end": int(end_ms), "limit": 1000})
@@ -38,6 +81,10 @@ def load_symbol(hist, symbol, days, get=None, now_ms=None, sleep=time.sleep, pau
     now_ms = int(time.time() * 1000) if now_ms is None else now_ms
     newest_closed = now_ms - now_ms % H - H                   # open time of the last COMPLETED hour
     want_start = newest_closed - days * 24 * H
+    bad = [r["ts"] for r in hist.execute("SELECT ts, open, high, low, close, volume FROM bars WHERE symbol=?", (symbol,))
+           if not valid_bar(r["ts"], r["open"], r["high"], r["low"], r["close"], r["volume"])]
+    hist.executemany("DELETE FROM bars WHERE symbol=? AND ts=?", [(symbol, t) for t in bad])     # fetched again below
+    hist.commit()
     row = hist.execute("SELECT MIN(ts) AS lo, MAX(ts) AS hi FROM bars WHERE symbol=?", (symbol,)).fetchone()
     ranges = []
     if row["hi"] is None:
@@ -47,23 +94,9 @@ def load_symbol(hist, symbol, days, get=None, now_ms=None, sleep=time.sleep, pau
             ranges.append((row["hi"] + H, newest_closed))
         if row["lo"] > want_start:
             ranges.append((want_start, row["lo"] - H))
-    added = 0
-    for lo, hi in ranges:
-        end = hi
-        while end >= lo:
-            rows = _page(get, symbol, lo, end)
-            if not rows:
-                break
-            keep = [r for r in rows if lo <= r[0] <= hi]
-            before = hist.total_changes
-            hist.executemany("INSERT OR IGNORE INTO bars VALUES(?,?,?,?,?,?,?)", [(symbol,) + r for r in keep])
-            hist.commit()
-            added += hist.total_changes - before
-            oldest = min(r[0] for r in rows)
-            if oldest >= end or len(rows) < 1000:             # no progress, or we reached the start of the market's history
-                break
-            end = oldest - H
-            sleep(pause)                                      # be polite to Bybit's rate limits
+    added = sum(_fetch(hist, get, symbol, lo, hi, sleep, pause) for lo, hi in ranges)
+    for lo, hi in find_gaps(hist, symbol):                # holes left by interrupted or short downloads
+        added += _fetch(hist, get, symbol, lo, hi, sleep, pause)
     return added
 
 

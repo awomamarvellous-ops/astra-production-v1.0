@@ -56,65 +56,85 @@ def trade_r(entry_fill, stop, exit_fill, fee=FEE):
     return ((exit_fill - entry_fill) - fee * (entry_fill + exit_fill)) / risk
 
 
+def _exit(bar, stop, target, slip):
+    """(reason, fill) if this bar ends a long position, else (None, None). A gap through the stop fills at the open, not at
+    the stop. When one bar touches both levels, the stop is assumed to have come first."""
+    if bar["open"] <= stop:
+        return "stop", bar["open"] * (1 - slip)
+    if bar["open"] >= target:
+        return "target", target * (1 - slip)              # a gap upwards is deliberately not credited
+    if bar["low"] <= stop:
+        return "stop", stop * (1 - slip)
+    if bar["high"] >= target:
+        return "target", target * (1 - slip)
+    return None, None
+
+
 def run_symbol(symbol, bars, strategy_fn, cfg, regime_fn=None, warmup=260, fee=FEE, slip=SLIP, max_hold=300):
-    """One strategy on one coin, one position at a time. Returns (trades, still_open_at_end)."""
+    """One strategy on one coin, one position at a time. A signal on a closed bar is bought at the NEXT bar's open, with stop
+    and target moved by the same price difference (as the live bot does). Returns (trades, closed_by_end_of_data)."""
     all4 = aggregate_4h(bars)
     ends4 = [b["time"] + 4 * H for b in all4]
-    trades, pos = [], None
+    trades, pos, forced = [], None, False
+
+    def close(i, reason, fill):
+        r = trade_r(pos["fill"], pos["stop"], fill, fee)
+        if r is not None:
+            trades.append({"symbol": symbol, "strategy": pos["strategy"], "entry_time": pos["time"], "exit_time": bars[i]["time"],
+                           "entry": pos["fill"], "stop": pos["stop"], "target": pos["target"], "exit": fill, "reason": reason,
+                           "r": r, "bars": i - pos["i"], "score": pos["score"], "regime": pos["regime"]})
+
     for i in range(warmup, len(bars)):
         bar = bars[i]
-        if pos is not None and i > pos["i"]:                          # exits are judged on bars AFTER the entry bar
-            reason = fill = None
-            if bar["low"] <= pos["stop"]:
-                reason, fill = "stop", pos["stop"] * (1 - slip)       # both touched in one bar: assume the stop hit first
-            elif bar["high"] >= pos["target"]:
-                reason, fill = "target", pos["target"] * (1 - slip)
-            elif i - pos["i"] >= max_hold:
+        if pos is not None and i > pos["i"]:                          # pos["i"] is the signal bar; entry is the bar after it
+            reason, fill = _exit(bar, pos["stop"], pos["target"], slip)
+            if not reason and i - pos["i"] >= max_hold:
                 reason, fill = "time", bar["close"] * (1 - slip)
             if reason:
-                r = trade_r(pos["fill"], pos["stop"], fill, fee)
-                if r is not None:
-                    trades.append({"symbol": symbol, "strategy": pos["strategy"], "entry_time": bars[pos["i"]]["time"], "exit_time": bar["time"],
-                                   "entry": pos["fill"], "stop": pos["stop"], "target": pos["target"], "exit": fill, "reason": reason,
-                                   "r": r, "bars": i - pos["i"], "score": pos["score"], "regime": pos["regime"]})
+                close(i, reason, fill)
                 pos = None
-        if pos is None and i < len(bars) - 1:
+        if pos is None and i < len(bars) - 1 and bars[i + 1]["time"] - bar["time"] == H:      # never enter across a data gap
             c1 = bars[max(0, i - 249):i + 1]
             k = bisect_right(ends4, bar["time"] + H)
             c4 = all4[max(0, k - 250):k]
             sig = strategy_fn(symbol, c1, c4, cfg)
             if sig.accepted:
-                fill = sig.entry * (1 + slip)
-                if fill > sig.stop_loss and trade_r(fill, sig.stop_loss, sig.take_profit, fee) is not None:
+                nxt = bars[i + 1]["open"]
+                shift = nxt - sig.entry
+                stop, target, fill = sig.stop_loss + shift, sig.take_profit + shift, nxt * (1 + slip)
+                if stop > 0 and fill > stop and trade_r(fill, stop, target, fee) is not None:
                     regime = regime_fn(c1, c4) if regime_fn else ""
-                    pos = {"i": i, "fill": fill, "stop": sig.stop_loss, "target": sig.take_profit, "strategy": sig.strategy,
-                           "score": sig.score, "regime": regime}
-    return trades, pos is not None
+                    pos = {"i": i, "time": bars[i + 1]["time"], "fill": fill, "stop": stop, "target": target,
+                           "strategy": sig.strategy, "score": sig.score, "regime": regime}
+    if pos is not None:                                               # still open: valued at the last close, not dropped
+        close(len(bars) - 1, "end", bars[-1]["close"] * (1 - slip))
+        forced = True
+    return trades, forced
 
 
-def baseline(symbol, bars, warmup=260, horizon=48, rr=2.0, fee=FEE, slip=SLIP):
-    """What a blind entry on EVERY bar would have done with a 1.5xATR stop and a 2R target (the yardstick for the strategies)."""
+def baseline(symbol, bars, warmup=260, horizon=300, rr=2.0, fee=FEE, slip=SLIP, allowed=None):
+    """A blind entry on EVERY bar (every bar `allowed` accepts) with a 1.5xATR stop and a 2R target, using the same entry,
+    exit, gap and holding rules as the strategies. This is the yardstick they must beat."""
     atr = atr_series(bars)
     out = []
     for i in range(warmup, len(bars) - 1):
-        if not atr[i]:
+        if not atr[i] or bars[i + 1]["time"] - bars[i]["time"] != H or (allowed and not allowed(bars[i]["time"])):
             continue
-        entry = bars[i]["close"] * (1 + slip)
-        risk = 1.5 * atr[i]
-        stop, target = bars[i]["close"] - risk, bars[i]["close"] + rr * risk
-        res = None
-        for j in range(i + 1, min(i + 1 + horizon, len(bars))):
-            if bars[j]["low"] <= stop:
-                res = trade_r(entry, stop, stop * (1 - slip), fee)
-                break
-            if bars[j]["high"] >= target:
-                res = trade_r(entry, stop, target * (1 - slip), fee)
+        nxt = bars[i + 1]["open"]
+        entry, risk = nxt * (1 + slip), 1.5 * atr[i]
+        stop, target = nxt - risk, nxt + rr * risk
+        if stop <= 0:
+            continue
+        last = min(i + horizon, len(bars) - 1)
+        for j in range(i + 1, last + 1):
+            reason, fill = _exit(bars[j], stop, target, slip)
+            if reason:
                 break
         else:
-            if i + horizon < len(bars):
-                res = trade_r(entry, stop, bars[i + horizon]["close"] * (1 - slip), fee)
+            j, fill = last, bars[last]["close"] * (1 - slip)
+        res = trade_r(entry, stop, fill, fee)
         if res is not None:
-            out.append({"symbol": symbol, "exit_time": bars[min(i + horizon, len(bars) - 1)]["time"], "r": res})
+            out.append({"symbol": symbol, "exit_time": bars[j]["time"], "r": res})
     return out
 
 

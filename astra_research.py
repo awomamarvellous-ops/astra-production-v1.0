@@ -1,5 +1,6 @@
 """Layer 13c: Telegram commands for historical data and backtests. The heavy work runs in a background thread so the bot
 keeps answering, and it never touches Astra's real database (only history.db)."""
+import calendar
 import csv
 import io
 import logging
@@ -7,8 +8,10 @@ import threading
 import time
 import traceback
 import zipfile
+from bisect import bisect_right
 
 import astra_backtest as bt
+import astra_gate
 import astra_history as hist
 
 log = logging.getLogger("astra")
@@ -35,6 +38,28 @@ def _clamp(args, index, default, lo, hi):
     return default
 
 
+def parse_period(args):
+    """/backtest [days | all | FROM TO] [nogate]. Returns (spec, gated, error). Nothing is silently replaced or shortened."""
+    words = [a.lower() for a in args]
+    gated = "nogate" not in words
+    words = [w for w in words if w != "nogate"]
+    use = "Use /backtest 365, /backtest all, or /backtest 2024-01-01 2024-12-31 (add nogate to ignore the regime gate)."
+    if not words:
+        return ("days", 120), gated, ""
+    if len(words) == 1 and words[0] == "all":
+        return ("all",), gated, ""
+    if len(words) == 1 and words[0].isdigit():
+        n = int(words[0])
+        return (("days", n), gated, "") if n >= 30 else (None, gated, "The shortest backtest is 30 days. " + use)
+    if len(words) == 2:
+        try:
+            a, b = (calendar.timegm(time.strptime(w, "%Y-%m-%d")) * 1000 for w in words)
+        except ValueError:
+            return None, gated, "I could not read those dates. " + use
+        return (("range", a, b + 23 * bt.H), gated, "") if b - a >= 29 * 24 * bt.H else (None, gated, "Choose at least 30 days. " + use)
+    return None, gated, "I did not understand that period. " + use
+
+
 def cmd_data(bot, args, get=None):
     sub = args[0].lower() if args else "status"
     path = hist.history_path(bot.s.db_path)
@@ -53,7 +78,13 @@ def cmd_data(bot, args, get=None):
     if sub == "load":
         if _busy():
             return "A %s job is already running. I will message you when it finishes." % RUN["name"]
-        days = _clamp(args, 1, 180, 30, 3000)
+        word = args[1].lower() if len(args) > 1 else "180"
+        if word == "all":
+            days = 4000                                        # further back than Bybit spot history goes
+        elif word.isdigit() and 30 <= int(word) <= 4000:
+            days = int(word)
+        else:
+            return "Use /data load 180 (30 to 4000 days) or /data load all."
         symbols = _symbols(bot)
 
         def job():
@@ -65,7 +96,7 @@ def cmd_data(bot, args, get=None):
                         added += hist.load_symbol(conn, sym, days, get=get)
                     except Exception as exc:
                         failed.append("%s (%s)" % (sym, str(exc)[:60]))
-                bot.say("History download finished: %d new bars across %d coins for the last %d days.%s\nNext: /backtest" % (
+                bot.say("History download finished: %d new bars across %d coins for the last %d days.%s\nCheck /data, then run /backtest all (or /backtest 365)." % (
                     added, len(symbols), days, ("\nCould not load: " + ", ".join(failed)) if failed else ""))
             except Exception:
                 log.error("history download failed:\n%s", traceback.format_exc())
@@ -99,9 +130,13 @@ def cmd_data(bot, args, get=None):
     return "Use /data (status), /data load 180 or /data export"
 
 
-def build_report(days, coins, results, base, t0, t1):
-    lines = ["🧪 Backtest: last %d days, %d coins, closed candles only, fees 0.10%% per side plus 0.04%% slippage per side" % (days, coins),
+def build_report(title, coins, results, base, t0, t1, coverage=None, gated=""):
+    lines = ["🧪 Backtest: %s" % title, "Actual period tested: %s to %s, %d coins." % (_day(t0), _day(t1), coins),
+             "Closed candles only; entry at the next hour's open; fees 0.10% and slippage (spread included) 0.04% per side.",
+             "Regime gate: %s." % (gated or "not applied"),
+             "Each strategy and coin is simulated alone: no capital, position or exposure limits.",
              "Every result is in R: 1R = the planned loss at the stop, fees included.", ""]
+    b = bt.summarize(base)
     for name, trades in results.items():
         s = bt.summarize(trades)
         if s["n"] == 0:
@@ -119,14 +154,31 @@ def build_report(days, coins, results, base, t0, t1):
         parts = ["%s %+.2fR (%d)" % (k, sum(v) / len(v), len(v)) for k, v in sorted(regimes.items(), key=lambda kv: -len(kv[1])) if len(v) >= 10]
         if parts:
             lines.append("  by market regime: " + ", ".join(parts))
-        lines.append("  verdict: " + bt.verdict(s, fl))
-    b = bt.summarize(base)
+        outcome = bt.verdict(s, fl)
+        if b["n"]:
+            lead = s["expectancy"] - b["expectancy"]
+            lines.append("  against blind entry: %+.2fR per trade" % lead)
+            if outcome.startswith("promising") and lead < 0.10:
+                outcome = "not clearly better than blind entry, so no skill shown"
+        lines.append("  verdict: " + outcome)
     if b["n"]:
-        lines += ["", "Yardstick - a blind entry on EVERY hour with the same exits: %d entries, win rate %.0f%%, expectancy %+.2fR." % (
-            b["n"], b["win_rate"], b["expectancy"]),
-            "A strategy only shows skill if it beats this clearly, and in most quarters, not just overall."]
-    lines += ["", "One period is a test, not a promise. Anything promising must still be confirmed on data it has never seen."]
+        lines += ["", "Yardstick - a blind entry on EVERY eligible hour, same entry and holding rules, 1.5xATR stop and 2R target: "
+                      "%d entries, win rate %.0f%%, expectancy %+.2fR." % (b["n"], b["win_rate"], b["expectancy"]),
+                  "A strategy only shows skill if it beats this clearly, and in most quarters, not just overall."]
+    lines += ["", "The +/- ranges treat trades as independent, so they are too narrow.",
+              "One period is a test, not a promise. Anything promising must still be confirmed on data it has never seen."]
+    if coverage:
+        lines += ["", "Actual data per coin:"] + coverage
     return "\n".join(lines)
+
+
+def chunks(text, limit=3800):
+    out = [""]
+    for line in text.split("\n"):
+        if out[-1] and len(out[-1]) + len(line) + 1 > limit:
+            out.append("")
+        out[-1] += ("\n" if out[-1] else "") + line
+    return out
 
 
 def trades_csv(results):
@@ -143,17 +195,29 @@ def trades_csv(results):
 def cmd_backtest(bot, args, strategies=None, regime_fn=None):
     if _busy():
         return "A %s job is already running. I will message you when it finishes." % RUN["name"]
-    days = _clamp(args, 0, 120, 30, 3000)
+    spec, gated, error = parse_period(args)
+    if error:
+        return error
     path = hist.history_path(bot.s.db_path)
     conn = hist.connect_history(path)
-    symbols = [s for s in _symbols(bot) if len(hist.load_candles(conn, s)) >= WARMUP + 24 * 7]
+    stored = {r["symbol"]: r for r in hist.status(conn)}
+    symbols = [s for s in _symbols(bot) if s in stored and stored[s]["n"] >= WARMUP + 24 * 7]
     if not symbols:
         return "Not enough stored history yet. Send /data load 180 first."
+    newest = max(stored[s]["last"] for s in symbols)
+    if spec[0] == "days":
+        start, end, title = newest - spec[1] * 24 * bt.H + bt.H, newest, "requested the last %d days" % spec[1]
+    elif spec[0] == "all":
+        start, end, title = 0, newest, "requested all stored history"
+    else:
+        start, end = spec[1], spec[2]
+        title = "requested %s to %s" % (_day(start), _day(end))
 
     def job():
         try:
             local = hist.connect_history(path)
             strat, regime = strategies, regime_fn
+            apply_gate = gated and strat is None and astra_gate.ALLOWED["value"] is not None
             if strat is None:
                 from astra_strategies import STRATEGIES as strat
             if regime is None:
@@ -161,22 +225,55 @@ def cmd_backtest(bot, args, strategies=None, regime_fn=None):
 
                 def regime(c1, c4):
                     f = compute_features(c1, c4, None, is_btc=True)
-                    return f["regime"] if f else ""
-            results, base, t0, t1 = {n: [] for n in strat}, [], None, None
+                    return f["regime"] if f else "unknown"
+            results, base, t0, t1, cover, tested = {n: [] for n in strat}, [], None, None, [], 0
             for k, sym in enumerate(symbols, 1):
-                all_bars = hist.load_candles(local, sym)
-                bars = all_bars[-(days * 24 + WARMUP):]
-                if len(bars) <= WARMUP:
+                every = hist.load_candles(local, sym, end_ms=end)
+                first = next((i for i, b in enumerate(every) if b["time"] >= start), len(every))
+                bars = every[max(0, first - WARMUP):]
+                short = sym.split("/")[0]
+                if len(bars) <= WARMUP + 24:
+                    cover.append("%s: NOT TESTED, too little data in this period" % short)
                     continue
-                t0 = bars[WARMUP]["time"] if t0 is None else min(t0, bars[WARMUP]["time"])
-                t1 = max(t1 or 0, bars[-1]["time"])
+                c = hist.coverage(bars[WARMUP:])
+                wanted = (end - start) / bt.H + 1 if start else c["bars"]
+                partial = " (only %d%% of the requested period)" % (100 * c["bars"] / wanted) if c["bars"] < 0.99 * wanted else ""
+                cover.append("%s: %s to %s, %d days, %d missing hours%s%s" % (
+                    short, _day(c["first"]), _day(c["last"]), c["days"], c["missing"],
+                    ", %d invalid candles" % c["invalid"] if c["invalid"] else "", partial))
+                tested += 1
+                t0 = c["first"] if t0 is None else min(t0, c["first"])
+                t1 = max(t1 or 0, c["last"])
+                memo = {}
+
+                def known(c1, c4, _memo=memo):               # regime of each bar is computed once and shared
+                    key = c1[-1]["time"]
+                    if key not in _memo:
+                        _memo[key] = regime(c1, c4)
+                    return _memo[key]
                 for name, fn in strat.items():
-                    trades, _ = bt.run_symbol(sym, bars, fn, bot.s.strategy, regime, warmup=WARMUP)
+                    if apply_gate:
+                        fn = astra_gate.gate(fn, regime_fn=known)
+                    trades, _ = bt.run_symbol(sym, bars, fn, bot.s.strategy, known, warmup=WARMUP)
                     results[name] += trades
-                base += bt.baseline(sym, bars, warmup=WARMUP)
+                allowed = None
+                if apply_gate:
+                    all4 = bt.aggregate_4h(bars)
+                    ends4 = [b["time"] + 4 * bt.H for b in all4]
+                    at = {b["time"]: i for i, b in enumerate(bars)}
+
+                    def allowed(ts):
+                        i, n = at[ts], bisect_right(ends4, ts + bt.H)
+                        return known(bars[max(0, i - 249):i + 1], all4[max(0, n - 250):n]) in astra_gate.ALLOWED["value"]
+                base += bt.baseline(sym, bars, warmup=WARMUP, allowed=allowed)
                 if k == max(1, len(symbols) // 2) and len(symbols) > 2:
                     bot.say("Backtest %d%% done (%d of %d coins)..." % (k * 100 // len(symbols), k, len(symbols)))
-            bot.say(build_report(days, len(symbols), results, base, t0, t1))
+            if not tested:
+                bot.say("Nothing to test: no coin has enough data for that period. Check /data.")
+                return
+            gate_text = ", ".join(sorted(astra_gate.ALLOWED["value"])) + " only" if apply_gate else ""
+            for part in chunks(build_report(title, tested, results, base, t0, t1, cover, gate_text)):
+                bot.say(part)
             data = trades_csv(results)
             bot.api.send_document(bot.s.owner_id, "backtest_trades.csv", data, "Every simulated trade (hypothetical, never mixed with real ones)")
         except Exception:
@@ -185,5 +282,5 @@ def cmd_backtest(bot, args, strategies=None, regime_fn=None):
 
     RUN["thread"], RUN["name"] = threading.Thread(target=job, daemon=True), "backtest"
     RUN["thread"].start()
-    return "Backtest started on %d coins, %d days, in the background. A full run can take several minutes on the free host; I will message you with the result." % (
-        len(symbols), days)
+    return "Backtest started on %d coins, %s, in the background. A long run can take a long time on the free host; I will message you with the result." % (
+        len(symbols), title)
