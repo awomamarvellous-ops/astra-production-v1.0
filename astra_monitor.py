@@ -1,6 +1,6 @@
 """Stage 6: signal-only forward monitor for the three Stage 5 candidates, plus regime history.
 
-It holds no broker and cannot place an order. Entry and exit rules repeat research/lab.py (version s5-1); changing a rule
+It holds no broker and cannot place an order. Entry and exit rules repeat lab.py (version s5-1); changing a rule
 means a new VERSION and a new experiment. Market data is fetched on a background thread; the database is written by the
 caller's thread only."""
 import csv
@@ -13,6 +13,7 @@ import time
 from itertools import groupby
 
 import astra_backtest as bt
+import astra_exits as ex
 import astra_regime as rg
 from astra_db import get_state, set_state
 from astra_market import MultiSourceClient
@@ -116,13 +117,16 @@ class Monitor:
             data, failed, now = self.ready
             self.ready = None
             new = self.process(bot.conn, data, bot.s.risk, now)
+            self.shadow_exits(bot.conn, data, bot.env, now)
             self.note = "%s UTC: %d coins read%s" % (time.strftime("%Y-%m-%d %H:%M", time.gmtime(now / 1000)), len(data),
                                                      ", skipped " + ", ".join(failed) if failed else "")
             if new:
                 bot.backup_now("research signals")
         elif time.time() - self.last >= EVERY and not (self.thread and self.thread.is_alive()):
             self.last = time.time()
-            still_open = [r[0] for r in bot.conn.execute("SELECT symbol FROM research_signals WHERE status='open'")]
+            still_open = [r[0] for r in bot.conn.execute(
+                "SELECT symbol FROM research_signals WHERE status='open' UNION SELECT symbol FROM trades WHERE status='open' "
+                "UNION SELECT symbol FROM exit_shadow WHERE status='open'")]
             symbols = list(dict.fromkeys(["BTC/USDT"] + bot.watchlist() + still_open))
             if self.background:
                 self.thread = threading.Thread(target=self._fetch, args=(symbols,), daemon=True)
@@ -137,6 +141,30 @@ class Monitor:
                   for s, frames in data.items() for tf, bars in frames.items()}
         records, market = self._regimes(conn, closed)
         return self._signals(conn, data, closed, records, market, risk, now_ms)
+
+    def shadow_exits(self, conn, data, env, now_ms):
+        """What each exit method would have done with the bot's own positions. Records only: no stop or order changes."""
+        trades = conn.execute(
+            "SELECT *, CAST(strftime('%s', opened_at) AS INTEGER) * 1000 AS opened_ms FROM trades WHERE environment=? AND "
+            "parent_id IS NULL AND (status='open' OR id IN (SELECT trade_id FROM exit_shadow WHERE status='open'))",
+            (env,)).fetchall()
+        for t in trades:
+            bars = [b for b in data.get(t["symbol"], {}).get("1h", []) if b["time"] + rg.TF_MS["1h"] <= now_ms]
+            start = next((i for i, b in enumerate(bars) if b["time"] >= t["opened_ms"]), None)
+            if start is None:
+                continue                                  # no full hour since the entry yet
+            covered = int(bars[0]["time"] <= t["opened_ms"])
+            ind = ex.indicators(bars)
+            for method in ex.METHODS:
+                old = conn.execute("SELECT status FROM exit_shadow WHERE trade_id=? AND method=?", (t["id"], method)).fetchone()
+                if old and (old["status"] == "closed" or not covered):
+                    continue                              # finished records are never rewritten
+                o = ex.simulate(bars, ind, start, t["entry_price"], t["stop_loss"], t["take_profit"], method, max_bars=10 ** 9)
+                conn.execute("INSERT OR REPLACE INTO exit_shadow(trade_id, method, symbol, status, reason, stop, price, r, half, "
+                             "data_ok, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,datetime('now'))",
+                             (t["id"], method, t["symbol"], o["status"], o["reason"], o["stop"], o["price"], o["r"],
+                              int(o["half"]), covered))
+        conn.commit()
 
     def _regimes(self, conn, closed):
         records, daily = {}, {}
@@ -289,6 +317,33 @@ class Monitor:
 
 
 # ---------- reports ----------
+def exits_text(conn, env):
+    lines = ["🧭 Exit shadow (records only; your stops and targets are unchanged)"]
+    open_trades = conn.execute("SELECT id, symbol FROM trades WHERE status='open' AND environment=?", (env,)).fetchall()
+    for t in open_trades:
+        rows = conn.execute("SELECT * FROM exit_shadow WHERE trade_id=? ORDER BY method", (t["id"],)).fetchall()
+        if not rows:
+            lines.append("%s: no reading yet" % t["symbol"])
+            continue
+        lines.append("%s%s:" % (t["symbol"], "" if all(r["data_ok"] for r in rows) else " (incomplete history)"))
+        for r in rows:
+            what = ("would have closed (%s) at %.6g" % (r["reason"], r["price"]) if r["status"] == "closed" else
+                    "would exit now (%s)" % r["reason"] if r["reason"] else
+                    "hold, stop %.6g%s" % (r["stop"], ", half sold" if r["half"] else ""))
+            lines.append("  %s: %s, %+.2fR" % (r["method"], what, r["r"]))
+    if not open_trades:
+        lines.append("No open positions.")
+    done = conn.execute(
+        "SELECT method, COUNT(*) AS n, AVG(r) AS r FROM exit_shadow WHERE data_ok=1 AND trade_id IN (SELECT e.trade_id FROM "
+        "exit_shadow e JOIN trades t ON t.id=e.trade_id WHERE t.environment=? GROUP BY e.trade_id HAVING "
+        "SUM(e.status!='closed')=0) GROUP BY method ORDER BY r DESC", (env,)).fetchall()
+    if done:
+        lines.append("Trades where every method has finished (%d):" % done[0]["n"])
+        lines += ["  %s: %+.2fR" % (r["method"], r["r"]) for r in done]
+    lines.append("No method passed the historical test. Do not act on a few trades.")
+    return "\n".join(lines)
+
+
 def summary(conn, note=""):
     lines = ["🔬 Forward research (signals only, no orders). Rules %s, since 2026-12-26." % VERSION]
     for name, tf in CANDIDATES.items():
@@ -338,5 +393,5 @@ def regime_text(conn, symbol=None):
     for r in conn.execute("SELECT DISTINCT scope FROM regime_history WHERE scope!='MARKET' ORDER BY scope").fetchall():
         d, f = latest(r["scope"], "1d"), latest(r["scope"], "4h")
         lines.append("%s: daily %s, 4h %s" % (r["scope"].split("/")[0], d["label"] if d else "?", f["label"] if f else "?"))
-    lines.append("Send /regime BTC for the reasons. Regimes do not select or block any strategy.")
+    lines.append("Send /conditions BTC for the reasons. Regimes do not select or block any strategy.")
     return "\n".join(lines)

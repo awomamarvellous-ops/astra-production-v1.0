@@ -161,7 +161,10 @@ RESEARCH_SCHEMA = (          # Stage 6: research records only, never joined to r
        status TEXT NOT NULL DEFAULT 'open', level REAL NOT NULL, peak REAL NOT NULL, exit_next INTEGER NOT NULL DEFAULT 0,
        last_bar INTEGER NOT NULL, bars_held INTEGER NOT NULL DEFAULT 0, mfe_r REAL NOT NULL DEFAULT 0,
        mae_r REAL NOT NULL DEFAULT 0, exit_time INTEGER, exit_price REAL, exit_reason TEXT, r REAL,
-       created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(strategy, version, symbol, signal_time))""")
+       created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(strategy, version, symbol, signal_time))""",
+    """CREATE TABLE IF NOT EXISTS exit_shadow(trade_id INTEGER NOT NULL, method TEXT NOT NULL, symbol TEXT NOT NULL,
+       status TEXT NOT NULL, reason TEXT, stop REAL, price REAL, r REAL, half INTEGER, data_ok INTEGER NOT NULL DEFAULT 1,
+       updated_at TEXT, PRIMARY KEY(trade_id, method))""")
 
 
 def connect(db_path):

@@ -1,4 +1,4 @@
-"""Stage 6: deterministic market regime classification (specification: docs/REGIMES.md). No orders, no network."""
+"""Stage 6: deterministic market regime classification (specification: REGIMES.md). No orders, no network."""
 import math
 from bisect import bisect_left, bisect_right, insort
 
