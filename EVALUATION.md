@@ -22,7 +22,8 @@ So the holdout is not perfectly blind. The forward test is required for that rea
 6. Positive in at least two thirds of calendar half-years that have 20 or more trades.
 7. Positive on at least 60% of coins that have 20 or more trades.
 8. Still positive with slippage doubled.
-9. Portfolio backtest under live limits: positive, with maximum drawdown of 15% or less.
+9. Portfolio backtest under live limits: positive, with maximum drawdown of 15% or less. Measured WITHOUT the drawdown
+   stop (clarified 2026-12-25, before any candidate existed: with a 10% stop the 15% test could never fail).
 
 Each of the four original strategies is reported beside it as a baseline.
 

@@ -25,7 +25,7 @@ from astra_features import compute_features
 from astra_health import STARTED, beat
 from astra_insights import insights_report, regime_report, rejection_report, resolved_count
 from astra_reconcile import reconcile
-from astra_risk import can_open, fit_size, open_exposure, open_risk, position_size
+from astra_risk import can_open, fit_size, open_exposure, open_risk, position_size, too_correlated
 from astra_safety import is_owner
 from astra_stats import format_stats, strategy_stats
 from astra_strategies import STRATEGIES as _RAW_STRATEGIES, Signal
@@ -67,6 +67,7 @@ HELP = (
     "/backtest 120 - replay every strategy on that history with real fees and slippage\n"
     "/screen - best Bybit spot markets by turnover and spread (Bybit data only)\n"
     "/shadow add HYPE | remove | list - watch a coin without ever trading it\n"
+    "/portfolio [days|all|FROM TO] - backtest the whole account under the live limits\n"
     "/coin LINK 4000 - order-book depth and slippage for a $ order\n"
     "/execution - fills, slippage, fees and rejects\n"
     "/incidents - restarts, stops, mismatches and other events\n"
@@ -465,6 +466,7 @@ class Bot:
             "/funnel": self.cmd_funnel, "/history": self.cmd_history, "/adopt": self.cmd_adopt,
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
             "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/llm": self.cmd_llm, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
+            "/portfolio": lambda a: astra_research.cmd_portfolio(self, a),
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
@@ -1535,6 +1537,16 @@ class Bot:
                 self.backup_now("trade closed")
                 return
 
+    def correlation_problem(self, sym, c1):
+        if self.s.risk.max_correlation <= 0:
+            return ""
+        held = [t["symbol"] for t in self.broker.open_trades() if t["symbol"] != sym]
+        try:
+            closes = [[c["close"] for c in self.market.get_candles(s, "1h", 170)[:-1]] for s in held]
+        except ExchangeError as exc:
+            return "correlation could not be checked (%s)" % exc
+        return too_correlated(self.s.risk, [c["close"] for c in c1[-169:]], closes)
+
     def scan(self, sym, shadow=False):
         recent = self.market.get_candles(sym, "1h", 3)
         if len(recent) < 2:
@@ -1598,6 +1610,9 @@ class Bot:
         sig.take_profit += shift
         eq = self.equity()
         ok, why = can_open(self.conn, self.s, eq, sym, self.env)
+        if ok:
+            why = self.correlation_problem(sym, c1)
+            ok = not why
         if not ok:
             self.record_signal(sig, "rejected", why, did)
             self.risk_event("trade_blocked", why, sym)

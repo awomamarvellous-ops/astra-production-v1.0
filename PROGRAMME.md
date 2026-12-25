@@ -7,8 +7,8 @@ Spot only, Bybit demo. Leverage is research-only and comes last. ML never places
 | 1 | Position protection, partial sells, safe equity, surviving restarts | Code and offline tests done |
 | 2 | Saved order intents, crash and timeout recovery, entry liquidity check | Code and offline tests done. Exchange-side stops NOT done |
 | 3 | Reliable history and realistic single-strategy backtest | Code and offline tests done (v1.9.0). Not yet run on real history |
-| 4 | Portfolio backtest and risk framework: capital, positions, exposure, order minimums, correlation | Next |
-| 5 | New entry strategy research, including longer timeframes (rules in EVALUATION.md) | Not started |
+| 4 | Portfolio backtest and risk framework | Code and offline tests done (v1.10.0). Not yet run on real history |
+| 5 | New entry strategy research, including longer timeframes (rules in EVALUATION.md) | Next. Needs real history export |
 | 6 | Market regime classification and strategy suitability | Not started |
 | 7 | Adaptive exits: break-even, trailing, partials, early and time exits | Not started |
 | 8 | ML suite, advisory only | Not started |
@@ -52,6 +52,17 @@ Modular interfaces for new strategies, models and exchanges are introduced in th
 - Portfolio limits and order minimums arrive in stage 4.
 - history.db is not backed up; a free host may lose it on restart.
 
+## Stage 4: what changed
+- /portfolio [days | all | FROM TO] [nogate]: one $10,000 account on a shared clock, watchlist coins, best signal per coin.
+- Live and simulation now call the same sizing and limit functions (astra_risk.py).
+- Reports the result as live would run (with the drawdown stop), without the stop, and against blind entry under the same limits.
+- Optional correlation limit (max_correlation in config.yaml), off by default and untested on real data.
+
+## Stage 4: limits
+- Exits are stop or target only, as live. /backtest still closes trades after 300 hours, so the two can differ.
+- Assumes a $5 minimum order. Quantity rounding, partial fills and book depth are not modelled.
+- Drawdown is measured on hourly closes, so dips inside an hour are not seen.
+
 ## Known limits
 - Stops are still watched by Astra, not resting on the exchange. A sleeping or stalled host leaves positions unprotected.
 - Realised profit from a partial sell shows in money totals at once, in win-rate statistics when the position closes.
@@ -62,7 +73,7 @@ Modular interfaces for new strategies, models and exchanges are introduced in th
 1. Wait for any running backtest to finish: deploying restarts the bot.
 2. Check /status shows no orders pending, then send /backup.
 3. Upload the files from the ZIP to the root of the GitHub repository (same names overwrite) and commit.
-4. After Render redeploys, send /status (v1.9.0), /positions and /reconcile.
+4. After Render redeploys, send /status (v1.10.0), /positions and /reconcile.
 
 ## Rollback
 Re-upload the previous files. The added column and view do no harm to v1.6.1, but it would count partial-sell slices as separate trades.

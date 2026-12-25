@@ -1,5 +1,7 @@
 """Layer 5: position sizing and trading limits."""
 from astra_db import get_state
+from astra_features import correlation
+from astra_features import _returns as returns
 
 
 def position_size(equity, entry, stop, risk_pct, max_alloc_pct=40.0, fee_rate=0.0):
@@ -26,10 +28,10 @@ def open_exposure(conn, environment):
     return row["e"]
 
 
-def fit_size(conn, settings, equity, free_cash, entry, qty, environment):
+def cap_size(risk, equity, free_cash, exposure, entry, qty):
     """Cut a position down to what cash and the exposure cap allow. Returns (qty, reason).
     A position is never cut below half of its risk-based size: below that, it is skipped instead."""
-    room = equity * settings.risk.max_exposure_pct / 100.0 - open_exposure(conn, environment)
+    room = equity * risk.max_exposure_pct / 100.0 - exposure
     limit = max(0.0, min(room, free_cash * 0.99))
     if qty * entry <= limit:
         return qty, ""
@@ -40,31 +42,56 @@ def fit_size(conn, settings, equity, free_cash, entry, qty, environment):
     return scaled, "sized down to fit %s" % why
 
 
+def fit_size(conn, settings, equity, free_cash, entry, qty, environment):
+    return cap_size(settings.risk, equity, free_cash, open_exposure(conn, environment), entry, qty)
+
+
+def check_limits(risk, equity, held, symbol, open_risk_now, new_risk, pnl_today, pnl_week, recent):
+    """The trading limits, shared by live trading and the portfolio backtest. `held` is the list of symbols open now;
+    `recent` is [(pnl, hours_ago)] of the last closed positions, newest first."""
+    if len(held) >= risk.maximum_open_trades:
+        return False, "maximum open trades reached"
+    if symbol in held:
+        return False, "already holding %s" % symbol
+    if (open_risk_now + new_risk) > equity * risk.max_open_risk_pct / 100.0 + 1e-9:
+        return False, "combined open risk limit reached"
+    if pnl_today <= -equity * risk.daily_loss_limit_pct / 100.0:
+        return False, "daily loss limit reached"
+    if pnl_week <= -equity * risk.weekly_loss_limit_pct / 100.0:
+        return False, "weekly loss limit reached"
+    n = risk.max_consecutive_losses
+    last = recent[:n]
+    if len(last) == n and all(p <= 0 for p, _ in last) and last[0][1] < risk.loss_pause_hours:
+        return False, "consecutive-loss pause (%d losses in a row)" % n
+    return True, ""
+
+
+def too_correlated(risk, candidate_closes, held_closes):
+    """'' or why a new position adds too much of the same bet. Off unless max_correlation is above 0."""
+    if risk.max_correlation <= 0 or len(held_closes) < risk.max_correlated_positions:
+        return ""
+    alike = 0
+    for closes in held_closes:
+        n = min(len(candidate_closes), len(closes))
+        c = correlation(returns(candidate_closes[-n:]), returns(closes[-n:])) if n > 10 else None
+        alike += c is None or c >= risk.max_correlation          # unknown counts as correlated
+    if alike >= risk.max_correlated_positions:
+        return "already holding %d positions that move together with this coin" % alike
+    return ""
+
+
 def can_open(conn, settings, equity, symbol, environment, new_risk=0.0):
     if get_state(conn, "halted", "0") == "1":
         return False, "emergency stop is active"
-    open_rows = conn.execute(
-        "SELECT symbol FROM trades WHERE status='open' AND environment=?", (environment,)).fetchall()
-    if len(open_rows) >= settings.risk.maximum_open_trades:
-        return False, "maximum open trades reached"
-    if symbol in [r["symbol"] for r in open_rows]:
-        return False, "already holding %s" % symbol
-    if (open_risk(conn, environment) + new_risk) > equity * settings.risk.max_open_risk_pct / 100.0 + 1e-9:
-        return False, "combined open risk limit reached"
-    row = conn.execute(
+    held = [r["symbol"] for r in conn.execute(
+        "SELECT symbol FROM trades WHERE status='open' AND environment=?", (environment,))]
+    today = conn.execute(
         "SELECT COALESCE(SUM(pnl),0) AS p FROM trades WHERE status='closed' AND environment=? "
-        "AND date(closed_at)=date('now')", (environment,)).fetchone()
-    if row["p"] <= -equity * settings.risk.daily_loss_limit_pct / 100.0:
-        return False, "daily loss limit reached"
+        "AND date(closed_at)=date('now')", (environment,)).fetchone()["p"]
     week = conn.execute(
         "SELECT COALESCE(SUM(pnl),0) AS p FROM trades WHERE status='closed' AND environment=? "
-        "AND closed_at >= datetime('now','-7 days')", (environment,)).fetchone()
-    if week["p"] <= -equity * settings.risk.weekly_loss_limit_pct / 100.0:
-        return False, "weekly loss limit reached"
-    n = settings.risk.max_consecutive_losses
-    last = conn.execute(
+        "AND closed_at >= datetime('now','-7 days')", (environment,)).fetchone()["p"]
+    recent = [(r["pnl"], r["hours_ago"]) for r in conn.execute(
         "SELECT pnl, (julianday('now') - julianday(closed_at)) * 24 AS hours_ago FROM closed_positions "
-        "WHERE environment=? ORDER BY closed_at DESC, id DESC LIMIT ?", (environment, n)).fetchall()
-    if len(last) == n and all(r["pnl"] <= 0 for r in last) and last[0]["hours_ago"] < settings.risk.loss_pause_hours:
-        return False, "consecutive-loss pause (%d losses in a row)" % n
-    return True, ""
+        "WHERE environment=? ORDER BY closed_at DESC, id DESC LIMIT ?", (environment, settings.risk.max_consecutive_losses))]
+    return check_limits(settings.risk, equity, held, symbol, open_risk(conn, environment), new_risk, today, week, recent)

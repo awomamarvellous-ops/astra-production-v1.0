@@ -13,6 +13,7 @@ from bisect import bisect_right
 import astra_backtest as bt
 import astra_gate
 import astra_history as hist
+import astra_portfolio as pf
 
 log = logging.getLogger("astra")
 RUN = {"thread": None, "name": ""}
@@ -284,3 +285,111 @@ def cmd_backtest(bot, args, strategies=None, regime_fn=None):
     RUN["thread"].start()
     return "Backtest started on %d coins, %s, in the background. A long run can take a long time on the free host; I will message you with the result." % (
         len(symbols), title)
+
+
+def portfolio_report(title, gate_text, live, full, blind, coverage, t0, t1, risk):
+    def line(name, r):
+        pfactor = "%.2f" % r["profit_factor"] if r["profit_factor"] is not None else "n/a"
+        return "%s: %+.1f%% return, max drawdown %.1f%%, %d trades, %+.2fR per trade, profit factor %s" % (
+            name, r["return_pct"], r["max_dd_pct"], len(r["trades"]), r["expectancy_r"], pfactor)
+    lines = ["💼 Portfolio backtest: %s" % title, "Actual period: %s to %s." % (_day(t0), _day(t1)), "Regime gate: %s." % gate_text,
+             "One $10,000 account. Risk %.2g%% per trade, at most %d open, exposure cap %.0f%%, live loss limits, $%.0f minimum order."
+             % (risk.risk_per_trade_pct, risk.maximum_open_trades, risk.max_exposure_pct, pf.MIN_ORDER),
+             "Best-scoring signal per coin; coins taken in watchlist order. Fees 0.10% and slippage 0.04% per side.", "",
+             line("As live would run", live)]
+    if live["halted_at"]:
+        lines.append("  STOPPED by the %.0f%% drawdown limit on %s; no entries after that." % (risk.max_drawdown_pct, _day(live["halted_at"])))
+    lines += [line("Without the drawdown stop", full), line("Blind entry, same limits, no stop", blind), ""]
+    by = {}
+    for c in full["trades"]:
+        by.setdefault(c["strategy"], []).append(c)
+    lines.append("By strategy (without the stop):")
+    lines += ["  %s: %d trades, net $%+.0f, %+.2fR" % (k, len(v), sum(x["pnl"] for x in v), sum(x["r"] for x in v) / len(v))
+              for k, v in sorted(by.items())] or ["  no trades"]
+    lines.append("Signals not taken: " + (", ".join("%s %d" % kv for kv in sorted(full["refused"].items(), key=lambda kv: -kv[1])) or "none"))
+    lines.append("Most open at once: %d | average exposure %.0f%%" % (full["max_open"], full["avg_exposure_pct"]))
+    lines += ["", "Simulated, not real trades. Quantity rounding, partial fills and order-book depth are not modelled.", "",
+              "Actual data per coin:"] + coverage
+    return "\n".join(lines)
+
+
+def cmd_portfolio(bot, args, strategies=None, regime_fn=None):
+    if _busy():
+        return "A %s job is already running. I will message you when it finishes." % RUN["name"]
+    spec, gated, error = parse_period(args)
+    if error:
+        return error.replace("/backtest", "/portfolio")
+    path = hist.history_path(bot.s.db_path)
+    conn = hist.connect_history(path)
+    stored = {r["symbol"]: r for r in hist.status(conn)}
+    symbols = [s for s in bot.watchlist() if s in stored and stored[s]["n"] >= WARMUP + 24 * 7]     # only coins live would trade
+    if not symbols:
+        return "Not enough stored history yet. Send /data load 180 first."
+    newest = max(stored[s]["last"] for s in symbols)
+    if spec[0] == "days":
+        start, end, title = newest - spec[1] * 24 * bt.H + bt.H, newest, "requested the last %d days" % spec[1]
+    elif spec[0] == "all":
+        start, end, title = 0, newest, "requested all stored history"
+    else:
+        start, end, title = spec[1], spec[2], "requested %s to %s" % (_day(spec[1]), _day(spec[2]))
+
+    def job():
+        try:
+            local = hist.connect_history(path)
+            strat, regime = strategies, regime_fn
+            allowed = astra_gate.ALLOWED["value"] if gated else None
+            if strat is None:
+                from astra_strategies import STRATEGIES as strat
+            if regime is None:
+                from astra_features import compute_features
+
+                def regime(c1, c4):
+                    f = compute_features(c1, c4, None, is_btc=True)
+                    return f["regime"] if f else "unknown"
+            data, sigs, blind, cover, t0, t1 = {}, {}, {}, [], None, None
+            for k, sym in enumerate(symbols, 1):
+                every = hist.load_candles(local, sym, end_ms=end)
+                first = next((i for i, b in enumerate(every) if b["time"] >= start), len(every))
+                bars = every[max(0, first - WARMUP):]
+                short = sym.split("/")[0]
+                if len(bars) <= WARMUP + 24:
+                    cover.append("%s: NOT TESTED, too little data in this period" % short)
+                    continue
+                c = hist.coverage(bars[WARMUP:])
+                cover.append("%s: %s to %s, %d missing hours" % (short, _day(c["first"]), _day(c["last"]), c["missing"]))
+                t0 = c["first"] if t0 is None else min(t0, c["first"])
+                t1 = max(t1 or 0, c["last"])
+                memo = {}
+
+                def known(c1, c4, _memo=memo):
+                    key = c1[-1]["time"]
+                    if key not in _memo:
+                        _memo[key] = regime(c1, c4)
+                    return _memo[key]
+                sigs[sym] = pf.signals(sym, bars, strat, bot.s.strategy, known, allowed, WARMUP)
+                blind[sym] = pf.blind_signals(sym, bars, known, allowed, WARMUP)
+                data[sym] = bars[WARMUP:]
+                bot.say("Portfolio backtest: %d of %d coins prepared" % (k, len(symbols))) if k % 4 == 0 else None
+            if not data:
+                bot.say("Nothing to test: no coin has enough data for that period. Check /data.")
+                return
+            risk = bot.s.risk
+            live = pf.simulate(data, sigs, risk)
+            full = pf.simulate(data, sigs, risk, halt=False)
+            yard = pf.simulate(data, blind, risk, halt=False)
+            gate_text = ", ".join(sorted(allowed)) + " only" if allowed is not None else "not applied"
+            for part in chunks(portfolio_report(title, gate_text, live, full, yard, cover, t0, t1, risk)):
+                bot.say(part)
+            buf = io.StringIO()
+            cols = ["symbol", "strategy", "entry_time", "exit_time", "qty", "entry", "stop", "target", "exit", "reason", "pnl", "r"]
+            w = csv.writer(buf)
+            w.writerow(cols)
+            w.writerows([[t[c] for c in cols] for t in full["trades"]])
+            bot.api.send_document(bot.s.owner_id, "portfolio_trades.csv", buf.getvalue().encode(), "Simulated portfolio trades")
+        except Exception:
+            log.error("portfolio backtest failed:\n%s", traceback.format_exc())
+            bot.say("The portfolio backtest failed. It was logged; send /portfolio again.")
+
+    RUN["thread"], RUN["name"] = threading.Thread(target=job, daemon=True), "portfolio backtest"
+    RUN["thread"].start()
+    return "Portfolio backtest started on %d watchlist coins, %s. A long period can take a long time on the free host." % (len(symbols), title)

@@ -30,6 +30,8 @@ risk:
   max_exposure_pct: 80.0       # all open positions together may use at most this share of equity (keeps cash free)
   max_spread_pct: 0.30         # skip an entry when the order book spread is wider than this
   max_slippage_pct: 0.30       # ...or a market buy of this size would slip further than this
+  max_correlation: 0           # 0 = off. e.g. 0.8 refuses a coin that moves with positions already held (untested)
+  max_correlated_positions: 2  # how many alike positions are tolerated when the limit above is on
 
 watchlist:
   - BTC/USDT
