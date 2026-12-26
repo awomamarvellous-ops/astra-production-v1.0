@@ -32,6 +32,7 @@ from astra_safety import is_owner
 from astra_stats import format_stats, strategy_stats
 from astra_strategies import STRATEGIES as _RAW_STRATEGIES, Signal
 import astra_assistant
+import astra_knowledge
 import astra_gate
 
 STRATEGIES = astra_gate.gate_all(_RAW_STRATEGIES)        # every live signal passes the regime gate first
@@ -71,6 +72,7 @@ HELP = (
     "/shadow add HYPE | remove | list - watch a coin without ever trading it\n"
     "/portfolio [days|all|FROM TO] - backtest the whole account under the live limits\n"
     "/conditions [COIN] - detailed market conditions and why (description only)\n"
+    "/code [words] - search Astra's own code (read-only)\n"
     "/ml - machine learning scores and their track record (advice only)\n"
     "/exits - what other exit methods would do with open trades (changes nothing)\n"
     "/research [csv|on|off] - signal-only forward test, no orders\n"
@@ -474,7 +476,7 @@ class Bot:
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
             "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/llm": self.cmd_llm, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/portfolio": lambda a: astra_research.cmd_portfolio(self, a),
-            "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits, "/ml": self.cmd_ml,
+            "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits, "/ml": self.cmd_ml, "/code": self.cmd_code,
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
@@ -768,19 +770,37 @@ class Bot:
             ", ".join("%s x%d" % (e["kind"], e["c"]) for e in events) or "none", n, bad,
             ("%s (%s)" % (run["status"], run["ts"][5:16])) if run else "none yet", len(self.pending()))
 
-    def assistant_tools(self):
+    def cmd_code(self, a):
+        if not a:
+            return "Search Astra's own code, for example: /code partial sell"
+        return astra_knowledge.search_code(" ".join(a))[:3500]
+
+    def assistant_tools(self, question=""):
         names = {"status": "cmd_status", "account": "cmd_account", "pnl": "cmd_pnl", "fees": "cmd_fees", "risk": "cmd_risk",
                  "positions": "cmd_positions", "signals": "cmd_signals", "rejected": "cmd_rejected", "strategies": "cmd_strategies",
                  "report": "cmd_report", "execution": "cmd_execution", "incidents": "cmd_incidents", "regime": "cmd_regime",
                  "tradable": "cmd_tradable", "health": "cmd_health", "gate": "cmd_gate", "balances": "cmd_balances", "funnel": "cmd_funnel"}
-        return {k: (lambda f=getattr(self, v): f([])) for k, v in names.items() if hasattr(self, v)}
+        tools = {k: (lambda f=getattr(self, v): f([])) for k, v in names.items() if hasattr(self, v)}
+        tools.update({"code": lambda: astra_knowledge.search_code(question, limit=2),
+                      "docs": lambda: astra_knowledge.search_documents(question),
+                      "settings": lambda: astra_knowledge.settings_text(self), "ml": lambda: self.cmd_ml([]),
+                      "ops": lambda: astra_knowledge.operations_text(self)})
+        return tools
 
     def cmd_ask(self, a):
         """Plain-language questions. Reports are read on this thread (they use the database); only the AI call runs in the background."""
         question = " ".join(a).strip()
         if not question:
             return "Ask me anything about Astra, for example: how is Astra doing, why no trades today, what is my risk, how much are fees."
-        data = astra_assistant.gather(self.assistant_tools(), question)
+        data = astra_assistant.gather(self.assistant_tools(question), question)
+        local = ""
+        if astra_assistant.providers_from_env(os.environ) and os.environ.get("ASTRA_LLM_SHARE_CODE") != "1":
+            found = [t for n, t in data["parts"] if n == "code"]          # source stays on your own host
+            data["parts"] = [(n, t) for n, t in data["parts"] if n != "code"]
+            if found:
+                local = "\n\nFrom the code (not sent to the AI):\n" + found[0][:1400]
+                if not data["parts"] and not data["about"]:
+                    return local.strip()
         history = list(getattr(self, "_chat", []))
         if not astra_assistant.providers_from_env(os.environ):
             return astra_assistant.compose(question, data, os.environ, history)
@@ -791,7 +811,7 @@ class Bot:
             except Exception:
                 reply = astra_assistant.raw_answer(data, "the assistant hit an error, so these are the raw numbers")
             self._chat = (history + [(question, reply[:300])])[-4:]
-            self.say(reply)
+            self.say(reply + local)
         threading.Thread(target=work, daemon=True).start()
         return None
 
@@ -808,8 +828,8 @@ class Bot:
 
     def cmd_gate(self, a):
         if not a:
-            return ("Regime gate: " + astra_gate.describe() + ".\nWhy: in a 120-day backtest (1,824 trades) strategies were about break-even "
-                    "in uptrends and clearly negative in ranges and downtrends. Change with /gate uptrend,range or /gate off.")
+            return ("Regime gate: " + astra_gate.describe() + ".\nIt limits losses rather than creating profit: in the long backtest, "
+                    "uptrend-only trades still averaged about -0.15R. Change with /gate uptrend,range or /gate off.")
         ok, err = astra_gate.set_allowed(" ".join(a))
         if not ok:
             return err
