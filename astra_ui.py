@@ -14,8 +14,8 @@ def _b(text, data):
 # Buttons that stay under the chat (Telegram "reply keyboard"): label -> action
 ROWS = [[("📊 Status", "status"), ("💼 Positions", "positions"), ("🛡 Protection", "protect")],
         [("💰 P&L", "pnl"), ("⚠️ Risk", "risk"), ("🌡 Market", "regime")],
-        [("🔬 Research", "research"), ("🤖 Auto", "auto"), ("☰ More", "more")],
-        [("🛑 STOP", "stop"), ("▶️ Resume", "resume")]]
+        [("🔬 Research", "research"), ("🧠 ML", "ml"), ("🤖 Auto", "auto")],
+        [("🛑 STOP", "stop"), ("▶️ Resume", "resume"), ("☰ More", "more")]]
 BUTTONS = {label: action for row in ROWS for label, action in row}
 
 
@@ -41,6 +41,7 @@ def menu_buttons(auto_on, halted):
         [_b("🩺 Health", "m:health"), _b("🔐 Verify", "m:verify"), _b("🔁 Reconcile", "m:reconcile")],
         [_b("💼 Account", "m:account"), _b("📒 Equity", "m:equity"), _b("💰 Balances", "m:balances")],
         [_b("🧾 P&L", "m:pnl"), _b("💸 Fees", "m:fees"), _b("🔍 Audit", "m:audit")],
+        [_b("🧠 ML", "m:ml"), _b("🔬 Research", "m:research")],
         [_b("💾 Backup", "m:backup"), _b("📤 Export data", "m:export")],
     ]
 

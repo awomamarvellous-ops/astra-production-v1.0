@@ -908,7 +908,8 @@ class Bot:
                  "rejected": self.cmd_rejected, "health": self.cmd_health, "verify": self.cmd_verify,
                  "reconcile": self.cmd_reconcile, "drawdown": self.cmd_drawdown, "backup": self.cmd_backup,
                  "account": self.cmd_account, "equity": self.cmd_equity, "balances": self.cmd_balances, "pnl": self.cmd_pnl,
-                 "fees": self.cmd_fees, "audit": self.cmd_audit, "funnel": self.cmd_funnel}
+                 "fees": self.cmd_fees, "audit": self.cmd_audit, "funnel": self.cmd_funnel, "ml": self.cmd_ml,
+                 "research": self.cmd_research}
         if view == "menu":
             return self.send_menu(message_id)
         if view in views:
