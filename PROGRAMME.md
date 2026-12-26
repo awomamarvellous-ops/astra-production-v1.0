@@ -14,7 +14,7 @@ Spot only, Bybit demo. Leverage is research-only and comes last. ML never places
 | 8 | ML suite, advisory only | Done offline (v1.13.0): failed on live strategies; candidate filter unproven, scoring only. See STAGE8_REPORT.md |
 | 9 | Botler and remaining architecture | Done offline (v1.14.0). See STAGE9_REPORT.md and ARCHITECTURE.md |
 | 10 | Spot margin and perpetual futures research, simulation only | Done offline (v1.15.0): leverage not justified. See STAGE10_REPORT.md |
-| 11 | Integration, documentation, migrations, recovery guide, final ZIP | Next |
+| 11 | Integration, documentation, recovery guide, complete package | Done offline (v1.16.0). Open items listed in README.md |
 
 Modular interfaces for new strategies, models and exchanges are introduced in the stage that first needs them.
 
@@ -73,7 +73,7 @@ Modular interfaces for new strategies, models and exchanges are introduced in th
 1. Wait for any running backtest to finish: deploying restarts the bot.
 2. Check /status shows no orders pending, then send /backup.
 3. Upload the files from the ZIP to the root of the GitHub repository (same names overwrite) and commit.
-4. After Render redeploys, send /status (v1.15.0), then /conditions, /research, /exits and /ml, /positions and /reconcile.
+4. After Render redeploys, send /status (v1.16.0), then /conditions, /research, /exits and /ml, /positions and /reconcile.
 
 ## Rollback
 Re-upload the previous files. The added column and view do no harm to v1.6.1, but it would count partial-sell slices as separate trades.
@@ -81,3 +81,7 @@ Re-upload the previous files. The added column and view do no harm to v1.6.1, bu
 ## Fixed in v1.12.0
 - v1.11.0 replaced the existing /regime command (also /intelligence, the menu button and assistant answers) with the new
   regime report. The original is restored; the detailed report is /conditions.
+
+## Stage 11 fix
+- Regime records from Stage 6 grew about 13 MB in 60 days and would have passed Telegram's 20 MB restore limit. Only changes
+  are stored now, and large backups are compressed.

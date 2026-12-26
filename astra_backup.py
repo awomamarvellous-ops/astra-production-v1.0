@@ -1,5 +1,6 @@
 """Layer 7b: survive free-host restarts. The database is sent to your Telegram chat and pinned;
 on a fresh start with no database, the pinned copy is downloaded and restored."""
+import gzip
 import logging
 import os
 import sqlite3
@@ -10,6 +11,8 @@ from astra_db import get_state, set_state
 from astra_exchange import ExchangeError
 
 log = logging.getLogger("astra")
+COMPRESS_ABOVE = 8_000_000       # Telegram bots can only download 20 MB, so large databases are compressed
+WARN_ABOVE = 16_000_000
 REQUIRED_TABLES = {"signals", "trades", "equity_snapshots", "runtime_state"}
 
 
@@ -67,6 +70,11 @@ class BackupManager:
             if not doc:
                 return "fresh start (no backup found)"
             data = self.api.download_file(doc["file_id"])
+            if data[:2] == b"\x1f\x8b":
+                try:
+                    data = gzip.decompress(data)
+                except (OSError, EOFError):
+                    data = b""                       # fails validation below, so Astra starts STOPPED
             if not valid_db_bytes(data):
                 self.restore_failed = True
                 return "backup found but it failed validation - starting STOPPED"
@@ -106,6 +114,12 @@ class BackupManager:
         try:
             data = snapshot_bytes(conn)
             name = "astra-backup-%s.db" % time.strftime("%Y%m%d-%H%M", time.gmtime())
+            if len(data) > COMPRESS_ABOVE:
+                data, name = gzip.compress(data, 6), name + ".gz"
+            if len(data) > WARN_ABOVE and time.time() - float(get_state(conn, "backup_size_warned", "0")) > 86400:
+                set_state(conn, "backup_size_warned", str(time.time()))
+                self.api.call("sendMessage", chat_id=self.chat_id, text="WARNING: the backup is %.0f MB. Above 20 MB it can "
+                              "no longer be restored automatically. Download the latest backup file and ask for help." % (len(data) / 1e6))
             msg = self.api.send_document(self.chat_id, name, data, "ASTRA_BACKUP (%s)" % reason)
             new_id = msg["message_id"]
             prev = get_state(conn, "backup_msg_id")

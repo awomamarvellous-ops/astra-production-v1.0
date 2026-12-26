@@ -186,12 +186,24 @@ class Monitor:
         return records, (m, sorted(m))
 
     def _store(self, conn, scope, tf, rows, label, text):
-        """Keeps the latest record and everything since the forward period began. Stored records are never rewritten."""
-        for i, r in enumerate(rows):
-            if r["time"] + rg.TF_MS[tf] >= self.start or i == len(rows) - 1:
+        """Keeps changes (label, volatility or shock) since the forward period began, plus the newest record. Hourly keeps the
+        newest only. Unchanged in-between bars are reproducible from candles and would outgrow the Telegram backup."""
+        if not rows:
+            return
+        key = lambda r: (label(r), r.get("vol"), r.get("shock"))
+        newest, previous = rows[-1]["time"], None
+        for r in rows:
+            changed = previous is None or key(r) != key(previous)
+            previous = r
+            if r["time"] == newest or (tf != "1h" and changed and r["time"] + rg.TF_MS[tf] >= self.start):
                 conn.execute("INSERT OR IGNORE INTO regime_history(scope, timeframe, bar_time, version, label, data_ok, "
                              "record_json, explanation) VALUES(?,?,?,?,?,?,?,?)",
-                             (scope, tf, r["time"], rg.VERSION, label(r), int(r.get("data_ok", True)), json.dumps(r), text(r)))
+                             (scope, tf, r["time"], rg.VERSION, label(r), int(r.get("data_ok", True)),
+                              json.dumps(dict(r, changed=changed and tf != "1h")), text(r)))
+        # drop former "newest" rows that were not changes (and rows from earlier versions, which stored every bar)
+        conn.execute("DELETE FROM regime_history WHERE scope=? AND timeframe=? AND version=? AND bar_time<? AND "
+                     "(record_json NOT LIKE '%\"changed\": true%' OR bar_time<?)",
+                     (scope, tf, rg.VERSION, newest, newest - 180 * rg.TF_MS["1d"]))
 
     def _signals(self, conn, data, closed, records, market, risk, now_ms):
         events, prepared = [], {}

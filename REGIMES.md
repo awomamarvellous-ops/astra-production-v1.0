@@ -43,5 +43,9 @@ combined = bullish only if both 4h and daily are uptrends; bearish only if both 
 ways; otherwise neutral. A 4h uptrend inside a daily downtrend is "conflict", not bullish. 1h is recorded but not combined.
 A lower timeframe reads only the higher-timeframe bar that had CLOSED by then.
 
+## What is stored
+4h, daily and market records are stored when the label, volatility or shock flag changes, plus the newest; hourly keeps only
+the newest. Rows older than 180 days are removed. Every bar can be recalculated from candles.
+
 ## Missing or unreliable data
 Fewer than 110 bars: unknown. A gap in the last 100 bars: the record is marked data_ok = 0.
