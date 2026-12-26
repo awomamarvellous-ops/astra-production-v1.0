@@ -14,6 +14,7 @@ from itertools import groupby
 
 import astra_backtest as bt
 import astra_exits as ex
+import astra_ml
 import astra_regime as rg
 from astra_db import get_state, set_state
 from astra_market import MultiSourceClient
@@ -118,6 +119,7 @@ class Monitor:
             self.ready = None
             new = self.process(bot.conn, data, bot.s.risk, now)
             self.shadow_exits(bot.conn, data, bot.env, now)
+            astra_ml.score_new(bot.conn, data, bot.env, now)
             self.note = "%s UTC: %d coins read%s" % (time.strftime("%Y-%m-%d %H:%M", time.gmtime(now / 1000)), len(data),
                                                      ", skipped " + ", ".join(failed) if failed else "")
             if new:

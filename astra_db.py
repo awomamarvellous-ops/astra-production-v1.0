@@ -164,7 +164,10 @@ RESEARCH_SCHEMA = (          # Stage 6: research records only, never joined to r
        created_at TEXT DEFAULT CURRENT_TIMESTAMP, UNIQUE(strategy, version, symbol, signal_time))""",
     """CREATE TABLE IF NOT EXISTS exit_shadow(trade_id INTEGER NOT NULL, method TEXT NOT NULL, symbol TEXT NOT NULL,
        status TEXT NOT NULL, reason TEXT, stop REAL, price REAL, r REAL, half INTEGER, data_ok INTEGER NOT NULL DEFAULT 1,
-       updated_at TEXT, PRIMARY KEY(trade_id, method))""")
+       updated_at TEXT, PRIMARY KEY(trade_id, method))""",
+    """CREATE TABLE IF NOT EXISTS ml_predictions(dataset TEXT NOT NULL, ref_id INTEGER NOT NULL, model_version TEXT NOT NULL,
+       signal_time INTEGER NOT NULL, probability REAL NOT NULL, would_keep INTEGER NOT NULL, features_json TEXT,
+       created_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(dataset, ref_id, model_version))""")
 
 
 def connect(db_path):

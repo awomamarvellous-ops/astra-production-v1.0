@@ -319,9 +319,9 @@ def main(folder):
                          va_pf=va["pf"], va_win=va["win"], blind=bl["exp"], cost=va["cost_r"], bars=va["bars"],
                          coins_pos="%d/%d" % ((coins["mean"] > 0).sum(), len(coins)), port_ret=pt["ret"], port_dd=pt["dd"],
                          use=pt["use"], advance=ok))
-        t.to_csv("/tmp/res/t_%s_%s.csv" % (name, tf), index=False)
+        t.to_csv(os.path.join(folder, "trades_%s_%s.csv" % (name, tf)), index=False)
     res = pd.DataFrame(rows)
-    res.to_csv("/tmp/res/results.csv", index=False)
+    res.to_csv(os.path.join(folder, "results_train_validation.csv"), index=False)
     print(res.round(3).to_string(index=False))
     r = rotation(raw, VAL_END - pd.Timedelta(days=1))
     for label, a, z in (("train", start, TRAIN_END), ("valid", TRAIN_END, VAL_END)):

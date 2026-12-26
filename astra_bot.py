@@ -1,6 +1,7 @@
 """Layer 8: the Telegram control panel, the trading loop, alerts and safety monitors."""
 import json
 import astra_intents as intents
+import astra_ml
 import astra_monitor
 import logging
 import os
@@ -70,6 +71,7 @@ HELP = (
     "/shadow add HYPE | remove | list - watch a coin without ever trading it\n"
     "/portfolio [days|all|FROM TO] - backtest the whole account under the live limits\n"
     "/conditions [COIN] - detailed market conditions and why (description only)\n"
+    "/ml - machine learning scores and their track record (advice only)\n"
     "/exits - what other exit methods would do with open trades (changes nothing)\n"
     "/research [csv|on|off] - signal-only forward test, no orders\n"
     "/coin LINK 4000 - order-book depth and slippage for a $ order\n"
@@ -472,7 +474,7 @@ class Bot:
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
             "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/llm": self.cmd_llm, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/portfolio": lambda a: astra_research.cmd_portfolio(self, a),
-            "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits,
+            "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits, "/ml": self.cmd_ml,
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
@@ -685,6 +687,9 @@ class Bot:
         return ("📚 %s order book\nBest bid %.6g | best ask %.6g | spread %.3f%%\nA $%.0f market buy would average %.6g "
                 "(slippage %.3f%%) and %s.\nAsk depth within 1%%: $%.0f\nA snapshot, not a promise: displayed depth can be cancelled." % (
                     sym, b["best_bid"], b["best_ask"], b["spread_pct"], usd, b["avg_price"], b["slippage_pct"], verdict, b["depth_1pct_usd"]))
+
+    def cmd_ml(self, a):
+        return astra_ml.report(self.conn, astra_monitor.FORWARD_START)
 
     def cmd_exits(self, a):
         return astra_monitor.exits_text(self.conn, self.env)

@@ -11,8 +11,8 @@ Spot only, Bybit demo. Leverage is research-only and comes last. ML never places
 | 5 | New entry strategy research | First round done (). No candidate passed every holdout rule. None added to the bot |
 | 6 | Market regimes and strategy suitability | Done offline (v1.11.0): classifier and signal-only monitor. No filter passed. See STAGE6_REPORT.md |
 | 7 | Adaptive exits | Studied offline (v1.12.0): no method passed. Shadow record /exits; no live exit changes. See STAGE7_REPORT.md |
-| 8 | ML suite, advisory only | Next |
-| 9 | Botler and remaining architecture | Not started |
+| 8 | ML suite, advisory only | Done offline (v1.13.0): failed on live strategies; candidate filter unproven, scoring only. See STAGE8_REPORT.md |
+| 9 | Botler and remaining architecture | Next |
 | 10 | Spot margin and perpetual futures research, simulation only | Not started |
 | 11 | Integration, documentation, migrations, recovery guide, final ZIP | Not started |
 
@@ -73,7 +73,7 @@ Modular interfaces for new strategies, models and exchanges are introduced in th
 1. Wait for any running backtest to finish: deploying restarts the bot.
 2. Check /status shows no orders pending, then send /backup.
 3. Upload the files from the ZIP to the root of the GitHub repository (same names overwrite) and commit.
-4. After Render redeploys, send /status (v1.12.0), then /conditions, /research and /exits, /positions and /reconcile.
+4. After Render redeploys, send /status (v1.13.0), then /conditions, /research, /exits and /ml, /positions and /reconcile.
 
 ## Rollback
 Re-upload the previous files. The added column and view do no harm to v1.6.1, but it would count partial-sell slices as separate trades.

@@ -35,9 +35,9 @@ def main(folder):
                          pf=s["pf"], lo=lo, hi=hi, blind=bl["exp"], double=double, port_ret=p["ret"], port_dd=p["dd"], use=p["use"],
                          btc_up="%+.2f (%d)" % (h.r[up].mean(), up.sum()), btc_down="%+.2f (%d)" % (h.r[~up].mean(), (~up).sum()),
                          failed=",".join(k for k, v in checks.items() if not v) or "NONE"))
-        h.to_csv("/tmp/res/h_%s_%s.csv" % (name, tf), index=False)
+        h.to_csv(os.path.join(folder, "holdout_%s_%s.csv" % (name, tf)), index=False)
     res = pd.DataFrame(rows)
-    res.to_csv("/tmp/res/holdout.csv", index=False)
+    res.to_csv(os.path.join(folder, "results_holdout.csv"), index=False)
     print(res.round(3).to_string(index=False))
 
 
