@@ -74,6 +74,8 @@ def main():
     bot.research = Monitor()                      # signal-only research; holds no broker
     bot.say("ASTRA v%s is online - %s.\nDatabase: %s.%s\nSend /status or /help" % (
         VERSION, broker.label, restore_note, ("\n" + broker_note) if broker_note else ""))
+    bot.show_keyboard()
+    bot.protect()
     bot.risk_event("startup", "v%s started; database: %s" % (VERSION, restore_note))
     log.info("Astra is running.")
     while True:

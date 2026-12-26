@@ -36,7 +36,7 @@ ROUTES = {
 ABOUT_WORDS = ["what is astra", "what is this", "how does", "how do you work", "architecture", "explain", "version", "roadmap", "feature", "what can you"]
 KNOWLEDGE = ("ASTRA is a spot-only, long-only crypto trading bot for a Bybit DEMO account, controlled from Telegram. It watches hourly candles "
              "and scores signals from four strategies (trend_momentum, breakout, pullback, oversold_bounce); a regime gate limits which 4h regime "
-             "may trade. A deterministic risk engine has the final say. Stops and targets are watched by Astra, not held on the exchange. "
+             "may trade. A deterministic risk engine has the final say. In Bybit demo mode stops and targets also rest on Bybit (/protect shows them); Astra watches as a backup. "
              "In its backtests none of these four strategies made money after costs. It cannot trade live. Ask me about the code, settings, "
              "research, incidents or your results.")
 SYSTEM = ("You are the ASTRA assistant, a careful analyst for a crypto demo-trading bot. Rules: (1) Use ONLY the data between <data> tags. "

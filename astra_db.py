@@ -150,6 +150,10 @@ CREATE TABLE IF NOT EXISTS decision_receipts (
 """
 
 
+PROTECTION_SCHEMA = """CREATE TABLE IF NOT EXISTS protection(id INTEGER PRIMARY KEY AUTOINCREMENT, trade_id INTEGER NOT NULL,
+    environment TEXT NOT NULL, symbol TEXT NOT NULL, kind TEXT NOT NULL, link TEXT NOT NULL UNIQUE, order_id TEXT,
+    trigger REAL NOT NULL, qty REAL NOT NULL, status TEXT NOT NULL, note TEXT, created REAL, updated REAL)"""
+
 RESEARCH_SCHEMA = (          # Stage 6: research records only, never joined to real trades
     """CREATE TABLE IF NOT EXISTS regime_history(scope TEXT NOT NULL, timeframe TEXT NOT NULL, bar_time INTEGER NOT NULL,
        version TEXT NOT NULL, label TEXT NOT NULL, data_ok INTEGER NOT NULL, record_json TEXT NOT NULL, explanation TEXT,
@@ -180,6 +184,7 @@ def connect(db_path):
         conn.execute("PRAGMA journal_mode=WAL")
     conn.executescript(SCHEMA)
     conn.execute(astra_intents.SCHEMA)
+    conn.execute(PROTECTION_SCHEMA)
     for statement in RESEARCH_SCHEMA:
         conn.execute(statement)
     wanted = {"signals": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("decision_id", "INTEGER")],

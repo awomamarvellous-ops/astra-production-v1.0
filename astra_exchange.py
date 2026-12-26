@@ -111,7 +111,8 @@ class DemoClient:
         lot = res["list"][0].get("lotSizeFilter", {})
         return {"step": lot.get("basePrecision", "0.000001"),
                 "min_qty": float(lot.get("minOrderQty") or 0),
-                "min_amt": float(lot.get("minOrderAmt") or 0)}
+                "min_amt": float(lot.get("minOrderAmt") or 0),
+                "tick": res["list"][0].get("priceFilter", {}).get("tickSize") or "0.00000001"}
 
     # ----- orders -----
     def market_order(self, symbol, side, qty_str, link_id):
@@ -119,6 +120,33 @@ class DemoClient:
             "category": "spot", "symbol": to_bybit_symbol(symbol), "side": side,
             "orderType": "Market", "qty": qty_str, "marketUnit": "baseCoin", "orderLinkId": link_id})
         return res["orderId"]
+
+    # ----- resting stop-loss / take-profit (spot conditional orders: coins are not locked until triggered) -----
+    def trigger_order(self, symbol, qty_str, trigger_str, link_id):
+        res = self._request("POST", "/v5/order/create", body={
+            "category": "spot", "symbol": to_bybit_symbol(symbol), "side": "Sell", "orderType": "Market", "qty": qty_str,
+            "marketUnit": "baseCoin", "triggerPrice": trigger_str, "orderFilter": "StopOrder", "orderLinkId": link_id})
+        return res["orderId"]
+
+    def order_by_link(self, symbol, link_id):
+        """Current state of one order, whether it is still waiting, has triggered, or is history."""
+        base = {"category": "spot", "symbol": to_bybit_symbol(symbol), "orderLinkId": link_id, "limit": 5}
+        for path, extra in (("/v5/order/realtime", {"orderFilter": "StopOrder"}), ("/v5/order/history", {}),
+                            ("/v5/order/realtime", {})):
+            rows = self._request("GET", path, dict(base, **extra)).get("list", [])
+            if rows:
+                o = rows[0]
+                return {"orderId": o.get("orderId"), "status": o.get("orderStatus"), "qty": float(o.get("cumExecQty") or 0)}
+        return None
+
+    def cancel_trigger(self, symbol, link_id):
+        self._request("POST", "/v5/order/cancel", body={"category": "spot", "symbol": to_bybit_symbol(symbol),
+                                                        "orderLinkId": link_id, "orderFilter": "StopOrder"})
+
+    def open_triggers(self, symbol):
+        res = self._request("GET", "/v5/order/realtime", {"category": "spot", "symbol": to_bybit_symbol(symbol),
+                                                          "orderFilter": "StopOrder", "limit": 50})
+        return [{"orderId": o.get("orderId"), "link": o.get("orderLinkId", "")} for o in res.get("list", [])]
 
     def find_order(self, symbol, link_id):
         """A market order fills at once, so it is no longer 'open': look in the open orders AND the order history."""

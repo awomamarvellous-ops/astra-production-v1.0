@@ -5,7 +5,7 @@ Spot only, Bybit demo. Leverage is research-only and comes last. ML never places
 | Stage | Content | Status |
 |---|---|---|
 | 1 | Position protection, partial sells, safe equity, surviving restarts | Code and offline tests done |
-| 2 | Saved order intents, crash and timeout recovery, entry liquidity check | Code and offline tests done. Exchange-side stops NOT done |
+| 2 | Saved order intents, crash and timeout recovery, entry liquidity check | Code and offline tests done. Exchange-side stops added in v1.17.0 |
 | 3 | Reliable history and realistic single-strategy backtest | Code and offline tests done (v1.9.0). Not yet run on real history |
 | 4 | Portfolio backtest and risk framework | Code and offline tests done (v1.10.0). Not yet run on real history |
 | 5 | New entry strategy research | First round done (). No candidate passed every holdout rule. None added to the bot |
@@ -64,7 +64,6 @@ Modular interfaces for new strategies, models and exchanges are introduced in th
 - Drawdown is measured on hourly closes, so dips inside an hour are not seen.
 
 ## Known limits
-- Stops are still watched by Astra, not resting on the exchange. A sleeping or stalled host leaves positions unprotected.
 - Realised profit from a partial sell shows in money totals at once, in win-rate statistics when the position closes.
 - An order intent lives in the local database. If the host wipes its disk mid-order before a backup, /reconcile and /adopt are the fallback.
 - A crash between writing a trade and its ledger entry is not yet repaired automatically.
@@ -85,3 +84,8 @@ Re-upload the previous files. The added column and view do no harm to v1.6.1, bu
 ## Stage 11 fix
 - Regime records from Stage 6 grew about 13 MB in 60 days and would have passed Telegram's 20 MB restore limit. Only changes
   are stored now, and large backups are compressed.
+
+## v1.17.0
+- Stop-loss and take-profit rest on Bybit as spot conditional orders (astra_protect.py); /protect [on|off]; table protection.
+  Not yet confirmed against real Bybit demo.
+- Persistent buttons under the chat.

@@ -36,9 +36,10 @@ import astra_knowledge
 import astra_gate
 
 STRATEGIES = astra_gate.gate_all(_RAW_STRATEGIES)        # every live signal passes the regime gate first
-from astra_ui import bar, menu_buttons, nav_buttons
+from astra_ui import bar, menu_buttons, nav_buttons, keyboard, confirm_buttons, BUTTONS
 
 log = logging.getLogger("astra")
+BACKUP_SELL_AFTER = 90           # seconds Bybit's own order gets before Astra sells instead
 
 SCAN_EVERY = 60
 SNAPSHOT_EVERY = 3600
@@ -73,6 +74,7 @@ HELP = (
     "/portfolio [days|all|FROM TO] - backtest the whole account under the live limits\n"
     "/conditions [COIN] - detailed market conditions and why (description only)\n"
     "/code [words] - search Astra's own code (read-only)\n"
+    "/protect [on|off] - stop-loss and take-profit resting on Bybit\n"
     "/ml - machine learning scores and their track record (advice only)\n"
     "/exits - what other exit methods would do with open trades (changes nothing)\n"
     "/research [csv|on|off] - signal-only forward test, no orders\n"
@@ -449,15 +451,38 @@ class Bot:
             if not is_owner(self.s, m.get("from", {}).get("id")):
                 return
             text = (m.get("text") or "").strip()
-            if text.startswith("/"):
+            if text in BUTTONS:
+                self.on_tap(BUTTONS[text])
+            elif text.startswith("/"):
                 self.on_command(text)
             elif text:
                 self.cmd_ask([text])
+
+    def show_keyboard(self, text="Buttons are ready below the chat. Tap any one."):
+        try:
+            self.api.call("sendMessage", chat_id=self.s.owner_id, text=text, reply_markup=keyboard())
+        except ExchangeError as exc:
+            log.warning("could not show the buttons: %s", exc)
+
+    def on_tap(self, action):
+        """A persistent button. Anything that restarts or changes trading asks first; STOP acts at once."""
+        if action == "more":
+            return self.send_menu()
+        if action == "stop":
+            return self.say(self.cmd_stop([]))
+        if action == "resume":
+            return self.say("Allow new orders again?", confirm_buttons("✅ Yes, resume", "m:resume"))
+        if action == "auto":
+            now = "ON" if self.mode() == "auto" else "OFF"
+            return self.say("Auto trading is %s." % now,
+                            confirm_buttons("Turn auto OFF" if now == "ON" else "Turn auto ON", "m:auto"))
+        return self.on_command("/" + action)
 
     def on_command(self, text):
         parts = text.split()
         cmd, args = parts[0].split("@")[0].lower(), parts[1:]
         if cmd in ("/menu", "/start"):
+            self.show_keyboard()
             return self.send_menu()
         table = {
             "/help": lambda a: HELP, "/kill": lambda a: self.cmd_stop(a), "/performance": lambda a: self.cmd_report(a),
@@ -476,7 +501,7 @@ class Bot:
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
             "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/llm": self.cmd_llm, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/portfolio": lambda a: astra_research.cmd_portfolio(self, a),
-            "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits, "/ml": self.cmd_ml, "/code": self.cmd_code,
+            "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits, "/ml": self.cmd_ml, "/code": self.cmd_code, "/protect": self.cmd_protect,
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
@@ -1291,7 +1316,7 @@ class Bot:
                     line += " Price now %.6g (%s)." % (now, _money((now - c["price"]) * c["net_qty"]))
                 out.append(line)
             out += [("Not adopted: " + n) for n in notes]
-            out.append("Send /adopt confirm to adopt them. Astra then checks their stops every minute like any trade.")
+            out.append("Send /adopt confirm to adopt them. Astra then protects them like any trade.")
             return "\n\n".join(out)
         done = []
         for c in cands:
@@ -1385,6 +1410,7 @@ class Bot:
 
     def run_reconcile(self, auto=True):
         self.last_reconcile = time.time()
+        self.protect()                      # record anything Bybit sold before comparing
         symbols = list(dict.fromkeys(self.watchlist() + [t["symbol"] for t in self.broker.open_trades()]))
         try:
             issues, checked = reconcile(self.conn, self.broker.client, self.env, symbols, self.live_prices(symbols))
@@ -1492,10 +1518,15 @@ class Bot:
             return self.say("ORDER NOT PLACED for %s: %s." % (sig.symbol, reason))
         self.set_signal_status(sid, "executed")
         t = self.conn.execute("SELECT * FROM trades WHERE id=?", (tid,)).fetchone()
-        self.say("ORDER FILLED: %s [%s]\nQty %.6g at %.6g (fees $%.4f)\nStop-loss ARMED at %.6g | Take-profit ARMED at %.6g\n"
-                 "Both are watched by Astra every minute (not resting orders on the exchange).\nPlanned loss at the stop $%.2f before fees; about $%.2f with fees. "
-                 "It can be larger if the price jumps past the stop before Astra's next check.\nScore %.0f: %s" % (
-                     sig.symbol, sig.strategy, t["qty"], t["entry_price"], t["fees"], sig.stop_loss, sig.take_profit,
+        self.protect()                  # put the stop and target on Bybit straight away
+        protector = getattr(self.broker, "protector", None)
+        where = ("Stop-loss and take-profit are resting on Bybit (check with /protect)."
+                 if protector is not None and protector.covered(tid) else
+                 "Stop-loss and take-profit are watched by Astra; they are NOT orders on the exchange.")
+        self.say("ORDER FILLED: %s [%s]\nQty %.6g at %.6g (fees $%.4f)\nStop-loss ARMED at %.6g | Take-profit ARMED at %.6g\n%s\n"
+                 "Planned loss at the stop $%.2f before fees; about $%.2f with fees. "
+                 "It can be larger if the price jumps past the stop.\nScore %.0f: %s" % (
+                     sig.symbol, sig.strategy, t["qty"], t["entry_price"], t["fees"], sig.stop_loss, sig.take_profit, where,
                      t["qty"] * (t["entry_price"] - t["stop_loss"]),
                      t["qty"] * (t["entry_price"] - t["stop_loss"]) + 0.001 * t["qty"] * (t["entry_price"] + t["stop_loss"]),
                      sig.score, sig.reasoning))
@@ -1512,6 +1543,7 @@ class Bot:
             log.error("pending recovery failed:\n%s", traceback.format_exc())
         wl = self.watchlist()
         # 1) protect every open position first, watched or not; one coin's failure never blocks another
+        self.protect()
         for sym in list(dict.fromkeys(t["symbol"] for t in self.broker.open_trades())):
             try:
                 self.check_exits(sym)
@@ -1577,10 +1609,60 @@ class Bot:
                 sym, how, _money(pnl), t["qty"])
         return "TRADE CLOSED %s by %s: %s" % (sym, how, _money(pnl))
 
+    def protect(self):
+        """Keep the stop and target resting on Bybit, and record anything Bybit has sold by itself."""
+        protector = getattr(self.broker, "protector", None)
+        if protector is None:
+            return
+        try:
+            sales, problems = protector.sync(self.market.get_price)
+        except Exception as exc:
+            log.error("protection sync failed:\n%s", traceback.format_exc())
+            sales, problems = [], [("all coins", str(exc)[:150])]
+        for t, pnl, reason in sales:
+            self.say(self.sell_message(t["id"], t["symbol"], reason.replace("_", " ") + " order on Bybit", pnl))
+        if sales:
+            self.check_daily_limit()
+            self.backup_now("trade closed")
+        for symbol, text in problems:
+            self.risk_event("protection", text[:200], symbol)
+            self.say_limited("protect_" + symbol, "WARNING %s: %s. Astra is still watching the price itself." % (symbol, text[:200]),
+                             every=3600)
+
+    def cmd_protect(self, a):
+        protector = getattr(self.broker, "protector", None)
+        if protector is None or not protector.supported():
+            return "Bybit stop and target orders need Bybit demo mode. In simulation Astra only watches prices."
+        word = a[0].lower() if a else ""
+        if word in ("on", "off"):
+            set_state(self.conn, "exchange_stops", word)
+        self.protect()
+        return protector.describe()
+
     def check_exits(self, sym):
         waiting = {p["trade_id"] for p in self.pending() if p["side"] == "Sell"}
         row = next((t for t in self.broker.open_trades() if t["symbol"] == sym and t["id"] not in waiting), None)
         if not row:
+            return
+        protector = getattr(self.broker, "protector", None)
+        if protector is not None and protector.covered(row["id"]):
+            # Bybit holds the stop. Step in only if the price has stayed beyond a level and Bybit has not acted.
+            price = self.market.get_price(sym)
+            key = "breach_%d" % row["id"]
+            if row["stop_loss"] < price < row["take_profit"]:
+                set_state(self.conn, key, "0")
+                return
+            since = float(get_state(self.conn, key, "0"))
+            if not since:
+                set_state(self.conn, key, str(time.time()))
+                return
+            if time.time() - since < BACKUP_SELL_AFTER:
+                return
+            self.say_limited("backup_" + sym, "%s passed its level and Bybit's order has not acted; Astra is closing it." % sym)
+            for tid, pnl, reason in self.broker.check_exits(sym, {"low": price, "high": price}):
+                self.say(self.sell_message(tid, sym, reason.replace("_", " "), pnl))
+                self.check_daily_limit()
+                self.backup_now("trade closed")
             return
         opened_ms = datetime.strptime(row["opened_at"], "%Y-%m-%d %H:%M:%S").replace(
             tzinfo=timezone.utc).timestamp() * 1000

@@ -7,6 +7,7 @@ from decimal import Decimal
 
 import astra_accounting
 import astra_intents as intents
+from astra_protect import Protector
 import astra_ledger as led
 from astra_data import record_order
 from astra_db import get_state, set_state
@@ -174,6 +175,7 @@ class DemoBroker(BrokerBase):
         self.sleep = sleep
         self.guard = guard
         self.require_accounting = False          # the bot switches this on once the ledger can be trusted
+        self.protector = Protector(self)
         if get_state(conn, "demo_start_equity") is None:
             try:
                 set_state(conn, "demo_start_equity", repr(client.total_equity()))
@@ -372,6 +374,8 @@ class DemoBroker(BrokerBase):
         q = floor_to_step(t["qty"], rules["step"])
         if float(q) < rules["min_qty"]:
             raise ExchangeError("remaining %s amount is below the exchange minimum; close it in the Bybit app" % base)
+        if not self.protector.release(t):
+            raise ExchangeError("Bybit's own stop or target for %s may already be selling; Astra will record it, not sell again" % base)
         started = time.time()
         try:
             order_id, execs = self._place_and_confirm(t["symbol"], "Sell", fmt_decimal(q), expected=price,

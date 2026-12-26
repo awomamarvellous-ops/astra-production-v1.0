@@ -11,6 +11,23 @@ def _b(text, data):
     return {"text": text, "callback_data": data}
 
 
+# Buttons that stay under the chat (Telegram "reply keyboard"): label -> action
+ROWS = [[("📊 Status", "status"), ("💼 Positions", "positions"), ("🛡 Protection", "protect")],
+        [("💰 P&L", "pnl"), ("⚠️ Risk", "risk"), ("🌡 Market", "regime")],
+        [("🔬 Research", "research"), ("🤖 Auto", "auto"), ("☰ More", "more")],
+        [("🛑 STOP", "stop"), ("▶️ Resume", "resume")]]
+BUTTONS = {label: action for row in ROWS for label, action in row}
+
+
+def keyboard():
+    return {"keyboard": [[{"text": label} for label, _ in row] for row in ROWS], "resize_keyboard": True,
+            "is_persistent": True, "input_field_placeholder": "Tap a button or ask a question"}
+
+
+def confirm_buttons(yes, data):
+    return [[_b(yes, data), _b("✖ Cancel", "m:menu")]]
+
+
 def menu_buttons(auto_on, halted):
     return [
         [_b("📊 Status", "m:status"), _b("📍 Positions", "m:positions")],

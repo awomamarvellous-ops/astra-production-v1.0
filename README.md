@@ -1,4 +1,4 @@
-# ASTRA v1.16.0 - demo only, spot only
+# ASTRA v1.17.0 - demo only, spot only
 
 A Telegram-controlled research bot for a Bybit **demo** account. It has no live trading and no leverage.
 **No strategy in it has a proven edge.** In testing, the four strategies it trades lost money after costs.
@@ -8,7 +8,7 @@ A Telegram-controlled research bot for a Bybit **demo** account. It has no live 
 2. Extract the ZIP. In Chrome open your GitHub repository (Desktop site) > Add file > Upload files > select every file > Commit.
    Hidden files (.env.example, .gitignore) are optional. There are no folders.
 3. If you changed settings in config.yaml, make the same changes in the new one before uploading.
-4. After Render redeploys, send: `/status` (v1.16.0), `/positions`, `/reconcile`, `/incidents`.
+4. After Render redeploys, send: `/status` (v1.17.0), `/positions`, `/reconcile`, `/incidents`.
 
 ## First install
 Render > New > Web Service > your repository. Region Frankfurt or Singapore (not US). Build `pip install -r requirements.txt`,
@@ -17,7 +17,8 @@ account also set `ASTRA_ENV=exchange_demo`, `BYBIT_DEMO_API_KEY`, `BYBIT_DEMO_AP
 Telegram id. Add an uptime monitor on `https://<service>.onrender.com/healthz` so the free host does not sleep.
 
 ## Recovery
-**Positions.** Stops are watched by the bot, not held on Bybit. If Astra is offline, open the Bybit app and manage them there.
+**Positions.** Stops and targets rest on Bybit (`/protect` shows them). If Astra is offline, one can fill while the other stays
+open: check the Bybit app and cancel any leftover order.
 
 **"starting STOPPED" after a restart** (the backup could not be restored):
 1. In your Telegram chat, find the newest good `astra-backup-...` file from before the problem and pin it (unpin others).
@@ -35,6 +36,8 @@ Telegram id. Add an uptime monitor on `https://<service>.onrender.com/healthz` s
 **History lost after a restart:** `/data load all` again.
 
 ## Everyday commands
+Buttons stay under the chat; send `/menu` if you do not see them.
+
 `/menu` `/status` `/positions` `/risk` `/stop` `/resume` `/backup` `/incidents`
 Research, none of which places an order: `/conditions` `/research` `/exits` `/ml` `/backtest all` `/portfolio all`
 Questions: `/ask ...` `/code ...`. Full list: `/help`.
@@ -45,12 +48,12 @@ automatic entries; open positions are still watched. Optional AI for Botler: `AS
 `ASTRA_LLM_MODEL`; source code is sent to it only with `ASTRA_LLM_SHARE_CODE=1`.
 
 ## Tests and research
-`python -m unittest discover` runs 265 offline tests. Research scripts need research_requirements.txt and candle history
+`python -m unittest discover` runs 279 offline tests. Research scripts need research_requirements.txt and candle history
 (`/data export`); they are not needed to run the bot. See PROGRAMME.md, ARCHITECTURE.md, EVALUATION.md and STAGE*_REPORT.md.
 Older version notes are in HISTORY.md.
 
 ## Not built or not proven
-- No stop-loss resting on Bybit.
+- Bybit stop and target orders have been tested only against a stand-in, not against real Bybit demo.
 - A crash between saving a trade and writing its ledger entry is not repaired automatically.
 - No 1 to 30 minute history, order-flow data, or live adaptive exits. Exit and ML work only records what it would do.
 - Partial fills and order-book depth are not simulated in backtests.

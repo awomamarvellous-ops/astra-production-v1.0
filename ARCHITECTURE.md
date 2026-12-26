@@ -10,7 +10,8 @@ astra_research (backtests); astra_regime, astra_monitor (conditions, forward sig
 astra_ml (scores); astra_assistant and astra_knowledge (Botler).
 
 ## Position protection
-Stops and targets are watched by the bot, not resting on the exchange. A stopped or sleeping host leaves positions unprotected.
+In Bybit demo mode each open trade has a stop and a target resting on Bybit (astra_protect, spot conditional orders); the bot
+records fills, cancels the other order and watches prices as a backup. Simulation mode only watches. Confirm with /protect.
 
 ## Safety boundary
 Only astra_brokers sends orders, through the demo client, and only for spot. Research and Botler modules hold no broker and

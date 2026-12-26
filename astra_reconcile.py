@@ -57,12 +57,19 @@ def reconcile(conn, client, environment, symbols, prices):
         known_ids.update(x for x in (r["entry_order_id"], r["exit_order_id"]) if x)
     since = int(float(get_state(conn, "accounting_since_" + environment, get_state(conn, "reconcile_since", "0")) or 0))
     for sym in symbols:
+        protective = {r[0] for r in conn.execute("SELECT link FROM protection WHERE status='live'")}
         for o in client.open_orders(sym):
+            if o.get("link") in protective:
+                continue                  # Astra's own resting stop or target
             issues.append(Issue("WARNING", "unexpected open %s order on %s (%s)" % (o["side"], sym, o["status"])))
         for e in client.recent_executions(sym):
             if e.get("time", 0) < since:
                 continue          # placed before fills were recorded (older Astra version)
             ids = {x for x in (e.get("exec_id"), e["orderId"]) if x}
+            if e["link"] in protective:
+                if not (ids & known_ids):
+                    issues.append(Issue("WARNING", "Bybit's stop or target on %s has sold; not recorded yet" % sym))
+                continue
             if e["link"].startswith("astra-") and not (ids & known_ids):
                 issues.append(Issue("CRITICAL", "Bybit shows an Astra %s order on %s that is not in the database"
                                     % (e["side"], sym)))
