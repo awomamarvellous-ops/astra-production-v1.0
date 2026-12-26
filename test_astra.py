@@ -186,7 +186,7 @@ class FakeDemoClient:
 
 def make_bot(env="sim", market=None, minimum_score=75, client=None):
     s = load_settings(env={"TELEGRAM_BOT_TOKEN": "x"})
-    s = replace(s, strategy=replace(s.strategy, minimum_score=minimum_score))
+    s = replace(s, strategy=replace(s.strategy, minimum_score=minimum_score), strategy_entries=True)
     conn = connect(":memory:")
     guard = None
     if env == "sim":

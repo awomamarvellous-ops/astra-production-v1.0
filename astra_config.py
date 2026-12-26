@@ -5,7 +5,7 @@ from pathlib import Path
 
 import yaml
 
-VERSION = "1.17.1"
+VERSION = "1.18.0"
 ALLOWED_ENVIRONMENTS = ("simulation", "exchange_demo")
 ALLOWED_MODES = ("manual", "auto")
 
@@ -79,6 +79,7 @@ class Settings:
     port: int
     backup_enabled: bool
     public_url: str
+    strategy_entries: bool = False   # buys from the four unvalidated strategies; no command or setting turns this on
 
 
 def load_env_file(path=".env"):

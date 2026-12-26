@@ -17,7 +17,7 @@ import astra_charts
 import astra_research
 import astra_universe
 import astra_ledger as led
-from astra_brokers import FillUncertain
+from astra_brokers import FillUncertain, ENTRIES_OFF
 from astra_config import VERSION
 from astra_data import record_decision, record_model_version, record_portfolio, record_risk_event, resolve_outcomes
 from astra_db import get_state, set_state
@@ -106,6 +106,10 @@ class Bot:
     def __init__(self, settings, conn, api, market, broker, backup, guard=None):
         self.s, self.conn, self.api, self.market = settings, conn, api, market
         self.broker, self.backup, self.guard = broker, backup, guard
+        broker.allow_strategy_entries = settings.strategy_entries
+        if not settings.strategy_entries:          # old buy prompts must not stay tappable
+            conn.execute("UPDATE signals SET status='expired', reject_reason='strategy entries switched off' WHERE status='pending'")
+            conn.commit()
         self.research = None          # Stage 6 signal-only monitor; set by main.py
         self.env = broker.environment
         self.offset = 0
@@ -472,6 +476,8 @@ class Bot:
             return self.say(self.cmd_stop([]))
         if action == "resume":
             return self.say("Allow new orders again?", confirm_buttons("✅ Yes, resume", "m:resume"))
+        if action == "auto" and not self.s.strategy_entries:
+            return self.say(self.cmd_auto([]))
         if action == "auto":
             now = "ON" if self.mode() == "auto" else "OFF"
             return self.say("Auto trading is %s." % now,
@@ -527,6 +533,8 @@ class Bot:
         pct = s["change"] / s["baseline"] * 100 if s["baseline"] > 0 else 0.0
         lines = ["%s ASTRA v%s · %s" % ("🔴" if self.halted() else "🟢", VERSION, self.broker.label),
                  "━━━━━━━━━━━━━━━━━━",
+                 "🔒 Strategy buys: %s" % ("on" if self.s.strategy_entries else "OFF - no auto orders, no buy prompts"),
+                 "🧪 Test trades: /testtrade | 🛡 Stops and targets: /protect",
                  "💰 Equity  $%.2f" % s["equity"],
                  "📈 Change  %s (%+.2f%%)" % (_money(s["change"]), pct),
                  "   ├ Realised (closed, after fees)  %s" % _money(s["realised"]),
@@ -544,7 +552,7 @@ class Bot:
         regime = self.regime_line()
         if regime:
             lines.append(regime)
-        lines.append("⚙ Mode %s%s · 💾 Backup %s" % (self.mode().upper(), acct, backup))
+        lines.append("⚙ Mode %s%s · 💾 Backup %s" % (self.mode().upper() if self.s.strategy_entries else "ENTRIES OFF", acct, backup))
         if self.halted():
             lines.append("⛔ EMERGENCY STOP ACTIVE - send /resume")
         return "\n".join(lines)
@@ -896,7 +904,8 @@ class Bot:
         regime = self.regime_line()
         if regime:
             lines.append(regime)
-        lines.append("⚙ Mode %s%s" % (self.mode().upper(), " · ⛔ STOPPED" if self.halted() else ""))
+        lines.append("⚙ Mode %s%s" % (self.mode().upper() if self.s.strategy_entries else "ENTRIES OFF",
+                                     " · ⛔ STOPPED" if self.halted() else ""))
         return "\n".join(lines)
 
     def send_menu(self, message_id=None):
@@ -914,6 +923,8 @@ class Bot:
             return self.send_menu(message_id)
         if view in views:
             return self.edit(message_id, views[view]([]), nav_buttons(view))
+        if view == "auto" and not self.s.strategy_entries:
+            return self.say(self.cmd_auto([]))
         if view == "auto":
             self.cmd_auto(["off" if self.mode() == "auto" else "on"])
             return self.send_menu(message_id)
@@ -930,6 +941,8 @@ class Bot:
             return self.say(self.cmd_export([]))
 
     def cmd_auto(self, a):
+        if not self.s.strategy_entries:
+            return "Strategy buys are switched OFF (unvalidated strategies). Auto and manual approval are both inactive."
         if not a or a[0].lower() not in ("on", "off"):
             return "Use /auto on or /auto off"
         set_state(self.conn, "mode", "auto" if a[0].lower() == "on" else "manual")
@@ -1454,6 +1467,8 @@ class Bot:
         if data.startswith("m:"):
             return self.on_menu(data[2:], message_id)
         action, _, sid = data.partition(":")
+        if action != "no" and not self.s.strategy_entries:
+            return self.say("Strategy buys are switched off. Nothing was ordered.")
         row = self.conn.execute("SELECT * FROM signals WHERE id=?", (sid,)).fetchone() if sid.isdigit() else None
         if row is None or row["status"] != "pending":
             return self.say("That signal is no longer pending.")
@@ -1474,6 +1489,8 @@ class Bot:
 
     # ---------- trading loop ----------
     def execute(self, sid, sig):
+        if not self.s.strategy_entries:
+            return self.set_signal_status(sid, "rejected", ENTRIES_OFF)
         try:
             eq = self.equity()
         except ExchangeError as exc:
@@ -1744,6 +1761,9 @@ class Bot:
         if self.env == "exchange_demo" and getattr(self.market, "source", "bybit") not in ("bybit", "bybit-alt"):
             self.record_signal(sig, "rejected", "market data is not from Bybit right now (%s)" % self.market.source, did)
             self.risk_event("non_bybit_data", "source %s" % self.market.source, sym)
+            return
+        if not self.s.strategy_entries:          # no prompt, no order; the signal is only recorded
+            self.record_signal(sig, "rejected", ENTRIES_OFF, did)
             return
         shift = self.market.get_price(sym) - sig.entry
         sig.entry += shift

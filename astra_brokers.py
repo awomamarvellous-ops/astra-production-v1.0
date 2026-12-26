@@ -23,6 +23,7 @@ SLIP = 0.0005
 
 CONFIRM_TRIES = 18
 FILL_TOLERANCE = 0.999
+ENTRIES_OFF = "strategy entries are switched off (unvalidated strategies)"
 TERMINAL = ("Filled", "PartiallyFilledCanceled", "Cancelled", "Rejected", "Deactivated")
 
 
@@ -47,6 +48,7 @@ def fmt_decimal(d):
 
 
 class BrokerBase:
+    allow_strategy_entries = True         # the bot sets this from Settings.strategy_entries
     environment = "base"
 
     def __init__(self, conn, strategy_version):
@@ -120,6 +122,9 @@ class SimBroker(BrokerBase):
         set_state(self.conn, "sim_cash", repr(value))
 
     def open_position(self, signal, qty, signal_id=None):
+        if not self.allow_strategy_entries and signal.strategy != "test":
+            self.last_error = ENTRIES_OFF
+            return None
         if qty <= 0:
             self.last_error = "position size is zero"
             return None
@@ -287,6 +292,9 @@ class DemoBroker(BrokerBase):
                  "exec_id": "%s-summary" % order_id, "time": int(time.time() * 1000)}]
 
     def open_position(self, signal, qty, signal_id=None):
+        if not self.allow_strategy_entries and signal.strategy != "test":
+            self.last_error = ENTRIES_OFF
+            return None
         base, quote = signal.symbol.split("/")
         if self.require_accounting and not led.has_opening(self.conn, self.environment):
             self.last_error = "accounting is not ready yet (no opening balance recorded)"
