@@ -1,5 +1,6 @@
 """Layer 8: the Telegram control panel, the trading loop, alerts and safety monitors."""
 import json
+import secrets
 import astra_intents as intents
 import astra_ml
 import astra_monitor
@@ -75,7 +76,7 @@ HELP = (
     "/portfolio [days|all|FROM TO] - backtest the whole account under the live limits\n"
     "/conditions [COIN] - detailed market conditions and why (description only)\n"
     "/code [words] - search Astra's own code (read-only)\n"
-    "/protect [on|off] - stop-loss and take-profit resting on Bybit\n"
+    "/protect [on|off] - stop-loss and take-profit resting on Bybit (off asks to confirm)\n"
     "/ml - machine learning scores and their track record (advice only)\n"
     "/exits - what other exit methods would do with open trades (changes nothing)\n"
     "/research [csv|on|off] - signal-only forward test, no orders\n"
@@ -107,6 +108,7 @@ class Bot:
     def __init__(self, settings, conn, api, market, broker, backup, guard=None):
         self.s, self.conn, self.api, self.market = settings, conn, api, market
         self.broker, self.backup, self.guard = broker, backup, guard
+        set_state(conn, "protect_off_token", "")          # a restart cancels any waiting confirmation
         broker.allow_strategy_entries = settings.strategy_entries
         if not settings.strategy_entries:          # old buy prompts must not stay tappable
             conn.execute("UPDATE signals SET status='expired', reject_reason='strategy entries switched off' WHERE status='pending'")
@@ -1499,6 +1501,8 @@ class Bot:
             what, _, ref = sid.partition(":")
             if what == "resume":
                 return self.say(self.do_resume(ref))
+            if what == "protect_off":
+                return self.say(self.do_protect_off(ref))
             if what == "close":
                 return self.say(self.do_close(ref))
             return
@@ -1687,10 +1691,39 @@ class Bot:
         if protector is None or not protector.supported():
             return "Bybit stop and target orders need Bybit demo mode. In simulation Astra only watches prices."
         word = a[0].lower() if a else ""
-        if word in ("on", "off"):
-            set_state(self.conn, "exchange_stops", word)
+        if word == "off":
+            if not protector.enabled():
+                return "Exchange protection is already OFF."
+            count = len(self.broker.open_trades())
+            token = secrets.token_hex(6)
+            set_state(self.conn, "protect_off_token", "%s:%d" % (token, count))
+            self.say("⚠️ REMOVE PROTECTION ON BYBIT?\n%d open position(s) will lose their exchange-side stop-loss and take-profit, "
+                     "and new positions will get none. Only Astra's own price watching remains, which stops if the host "
+                     "sleeps or fails.\nThe button works once, for 60 seconds." % count,
+                     confirm_buttons("⚠️ Yes, remove from %d" % count, "yes:protect_off:%s" % token))
+            return None
+        if word == "on":
+            set_state(self.conn, "exchange_stops", "on")
+            set_state(self.conn, "protect_off_token", "")
+            self.backup_now("protection on")
         self.protect()
         return protector.describe()
+
+    def do_protect_off(self, ref):
+        token, _, count = get_state(self.conn, "protect_off_token", "").partition(":")
+        protector = getattr(self.broker, "protector", None)
+        if not token or ref != token or protector is None:
+            return "NOT done: that button is no longer valid. Protection is unchanged."
+        set_state(self.conn, "protect_off_token", "")                    # one use only
+        if int(count) != len(self.broker.open_trades()):
+            return "NOT done: the number of open positions changed. Send /protect off again to see the new warning."
+        set_state(self.conn, "exchange_stops", "off")
+        self.risk_event("protection_off", "owner removed exchange protection from %s position(s)" % count)
+        self.protect()
+        self.backup_now("protection off")
+        left = len(protector.rows())
+        return ("Exchange protection is OFF." + (" %d order(s) NOT yet confirmed cancelled; Astra keeps checking. "
+                "Check the Bybit app." % left if left else " All orders confirmed cancelled.") + " /protect on restores it.")
 
     def check_exits(self, sym):
         waiting = {p["trade_id"] for p in self.pending() if p["side"] == "Sell"}

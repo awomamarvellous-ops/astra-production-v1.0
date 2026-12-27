@@ -13,7 +13,7 @@ SIG = Signal("BTC/USDT", "1h", 90, 100.0, 95.0, 110.0, 2.0, "up", "r", True, "",
 
 class Venue(FakeDemoClient):
     """Behaves like Bybit's spot conditional orders."""
-    refuse = lose_reply = False
+    refuse = lose_reply = slow_cancel = False
 
     def __init__(self):
         super().__init__()
@@ -36,7 +36,16 @@ class Venue(FakeDemoClient):
         t = self.triggers.get(link)
         if not t or t["status"] != "Untriggered":
             raise BybitAPIError(170213, "order does not exist")
-        t["status"] = "Deactivated"
+        if self.slow_cancel:
+            t["asked"] = True                  # accepted, not yet done
+        else:
+            t["status"] = "Deactivated"
+
+    def settle(self):
+        """The delayed cancellations take effect."""
+        for t in self.triggers.values():
+            if t.pop("asked", False) and t["status"] == "Untriggered":
+                t["status"] = "Deactivated"
 
     def open_triggers(self, symbol):
         return [{"orderId": t["orderId"], "link": k} for k, t in self.triggers.items()
@@ -171,7 +180,9 @@ class OnExchange(unittest.TestCase):
         send(bot, "/protect")
         self.assertIn("✅", api.sent[-1])
         send(bot, "/protect off")
+        bot.on_button(api.last_markup["inline_keyboard"][0][0]["callback_data"])
         self.assertEqual(v.resting(), [])
+        send(bot, "/protect")
         self.assertIn("NOT on Bybit", api.sent[-1])
 
 

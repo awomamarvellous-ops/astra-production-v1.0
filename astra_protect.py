@@ -17,6 +17,7 @@ PREFIX = "astra-p-"
 KINDS = (("stop", "stop_loss", "stop_loss"), ("target", "take_profit", "take_profit"))    # kind, trade column, exit reason
 DEAD = ("Cancelled", "Rejected", "Deactivated", "PartiallyFilledCanceled")
 RETRY_AFTER = 600
+CANCELLING = "cancel requested"      # accepted by Bybit but not yet confirmed: the order may still sell
 
 
 def round_down(value, step):
@@ -43,7 +44,7 @@ class Protector:
 
     def covered(self, trade_id):
         """True when Bybit has accepted a live STOP for this trade."""
-        return any(r["kind"] == "stop" and r["order_id"] for r in self.rows(trade_id))
+        return any(r["kind"] == "stop" and r["order_id"] and r["note"] != CANCELLING for r in self.rows(trade_id))
 
     def _mark(self, row_id, status, note="", order_id=None):
         with self.conn:
@@ -54,8 +55,12 @@ class Protector:
         """True only when it is CERTAIN this order can no longer sell anything."""
         try:
             self.client.cancel_trigger(row["symbol"], row["link"])
-            self._mark(row["id"], "cancelled")
-            return True
+            info = self.client.order_by_link(row["symbol"], row["link"])      # accepted is not the same as cancelled
+            if info and info["status"] in DEAD and info["qty"] <= 0:
+                self._mark(row["id"], "cancelled", info["status"])
+                return True
+            self._mark(row["id"], "live", CANCELLING)
+            return False
         except ExchangeError as exc:
             try:
                 info = self.client.order_by_link(row["symbol"], row["link"])
@@ -97,7 +102,12 @@ class Protector:
                 continue                                          # cancelled a moment ago by its sibling's fill
             try:
                 if row["trade_id"] not in open_ids:               # trade already closed: the leftover order must go
-                    self._cancel(row)
+                    if not self._cancel(row):
+                        info = self.client.order_by_link(row["symbol"], row["link"])
+                        if info and info["qty"] > 0:
+                            self._mark(row["id"], "sold_after_close", info["status"])
+                            problems.append((row["symbol"], "a leftover %s order SOLD %.6g after the position was already closed. "
+                                             "Check the Bybit app and /reconcile" % (row["kind"], info["qty"])))
                     continue
                 sale = self._check(open_ids[row["trade_id"]], row)
                 if sale:
@@ -139,7 +149,8 @@ class Protector:
                 self._cancel(other)
             return (t, pnl, reason)
         if info["status"] in DEAD:
-            self._mark(row["id"], "failed", "Bybit: " + info["status"])
+            status = "cancelled" if row["note"] == CANCELLING else "failed"
+            self._mark(row["id"], status, "Bybit: " + info["status"])
         return None
 
     def _ensure(self, t, price_of):
@@ -147,6 +158,9 @@ class Protector:
         qty = round_down(t["qty"], rules["step"])
         if float(qty) <= 0 or float(qty) < rules["min_qty"]:
             raise ExchangeError("the position is below Bybit's minimum order size")
+        for r in self.rows(t["id"]):
+            if r["note"] == CANCELLING and not self._cancel(r):
+                return                                            # never add an order while an old one may still sell
         price = price_of(t["symbol"]) if price_of else None
         for kind, column, _ in KINDS:
             trigger = round_down(t[column], rules.get("tick") or "0.00000001")
@@ -187,7 +201,8 @@ class Protector:
                         state = info["status"] if info else "not found"
                     except ExchangeError:
                         state = "unreadable"
-                    parts.append("%s %.6g ✅ (%s)" % (kind, live[0]["trigger"], state))
+                    mark = "⏳ cancel not confirmed" if live[0]["note"] == CANCELLING else "✅"
+                    parts.append("%s %.6g %s (%s)" % (kind, live[0]["trigger"], mark, state))
                 else:
                     bad = self.conn.execute("SELECT note FROM protection WHERE trade_id=? AND kind=? AND status='failed' "
                                             "ORDER BY id DESC LIMIT 1", (t["id"], kind)).fetchone()
