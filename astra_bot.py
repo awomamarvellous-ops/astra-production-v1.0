@@ -34,6 +34,7 @@ from astra_stats import format_stats, strategy_stats
 from astra_strategies import STRATEGIES as _RAW_STRATEGIES, Signal
 import astra_assistant
 import astra_commands
+import astra_manifest
 from astra_demotest import DemoTest
 import astra_knowledge
 import astra_gate
@@ -88,7 +89,7 @@ HELP = (
     "/baseline - show or correct the 'started with' amount\n"
     "/adopt - take over coins Astra bought but never recorded (/adopt confirm)\n"
     "/history DOGE - Bybit's own record of fills for a coin (who bought it, and is it recorded)\n"
-    "/backup  /fund 10000\n"
+    "/backup  /backupcheck (verify the backup restores)  /fund 10000\n"
     "/stop (or /kill) - emergency stop   /resume"
 )
 
@@ -556,7 +557,7 @@ class Bot:
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
-            "/backup": self.cmd_backup, "/fund": self.cmd_fund, "/testtrade": self.cmd_testtrade,
+            "/backup": self.cmd_backup, "/backupcheck": self.cmd_backupcheck, "/fund": self.cmd_fund, "/testtrade": self.cmd_testtrade,
             "/stop": self.cmd_stop, "/resume": self.cmd_resume,
         }
         fn = table.get(cmd)
@@ -1102,11 +1103,26 @@ class Bot:
         self.backup_now("resumed")
         return "New orders allowed again." + note
 
+    def cmd_backupcheck(self, a):
+        if not self.backup.enabled:
+            return "Backups are switched off."
+
+        def work():                    # temporary files only; the running database is never opened here
+            try:
+                self.say(astra_manifest.check_latest(self.api, self.s.owner_id))
+            except Exception:
+                log.error("backup check failed:\n%s", traceback.format_exc())
+                self.say("Backup check FAILED to run. It was logged.")
+        threading.Thread(target=work, daemon=True).start()
+        return "Checking the pinned backup. The result follows."
+
     def cmd_backup(self, a):
         if not self.backup.enabled:
             return "Backups are switched off."
-        return "Backup sent and pinned in this chat." if self.backup.backup(self.conn, "manual") \
-            else "Backup failed: %s" % self.backup.last_error
+        if not self.backup.backup(self.conn, "manual"):
+            return "Backup failed: %s" % self.backup.last_error
+        warn = self.backup.last_error
+        return "Backup sent and pinned in this chat.%s Verify it with /backupcheck." % (" WARNING: %s." % warn if warn else "")
 
     def cmd_fund(self, a):
         client = getattr(self.broker, "client", None)
