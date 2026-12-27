@@ -122,7 +122,7 @@ class SimBroker(BrokerBase):
         set_state(self.conn, "sim_cash", repr(value))
 
     def open_position(self, signal, qty, signal_id=None):
-        if not self.allow_strategy_entries and signal.strategy != "test":
+        if not self.allow_strategy_entries:
             self.last_error = ENTRIES_OFF
             return None
         if qty <= 0:
@@ -292,7 +292,7 @@ class DemoBroker(BrokerBase):
                  "exec_id": "%s-summary" % order_id, "time": int(time.time() * 1000)}]
 
     def open_position(self, signal, qty, signal_id=None):
-        if not self.allow_strategy_entries and signal.strategy != "test":
+        if not self.allow_strategy_entries:
             self.last_error = ENTRIES_OFF
             return None
         base, quote = signal.symbol.split("/")

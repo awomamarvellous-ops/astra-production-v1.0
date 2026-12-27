@@ -4,6 +4,8 @@ import random
 import sqlite3
 import tempfile
 import time
+import itertools
+import time
 import unittest
 from dataclasses import replace
 
@@ -200,8 +202,25 @@ def make_bot(env="sim", market=None, minimum_score=75, client=None):
     return bot, api, conn, broker, backup
 
 
+_UPDATE_IDS = itertools.count(1)
+
+
 def send(bot, text, uid=OWNER):
-    bot.handle_update({"update_id": 1, "message": {"from": {"id": uid}, "text": text}})
+    bot.handle_update({"update_id": next(_UPDATE_IDS), "message": {"from": {"id": uid}, "text": text, "date": int(time.time())}})
+
+
+def confirm(bot, api):
+    """Tap the first button of the confirmation that was just shown."""
+    data = api.last_markup["inline_keyboard"][0][0]["callback_data"]
+    n = next(_UPDATE_IDS)
+    bot.handle_update({"update_id": n, "callback_query": {"id": "q%d" % n, "from": {"id": OWNER}, "data": data,
+                       "message": {"message_id": n, "date": int(time.time())}}})
+
+
+def round_trip(broker):
+    """A buy and immediate sell made directly through the broker (there is no chat command that does this any more)."""
+    tid = broker.open_position(Signal("BTC/USDT", "1h", 0.0, 100.0, 98.0, 104.0, 2.0, "test", "t", True, "", "test"), 0.25)
+    broker.close_trade(tid, 100.0, "manual")
 
 
 class ConfigAndSafety(unittest.TestCase):
@@ -425,7 +444,8 @@ class BotTests(unittest.TestCase):
         bot.tick()
         self.assertTrue(any(m.startswith("SIGNAL") for m in api.sent))
         sid = conn.execute("SELECT id FROM signals WHERE status='pending'").fetchone()[0]
-        bot.handle_update({"update_id": 2, "callback_query": {"id": "1", "from": {"id": OWNER}, "data": "ok:%d" % sid}})
+        bot.handle_update({"update_id": 2, "callback_query": {"id": "1", "from": {"id": OWNER}, "data": "ok:%d" % sid,
+                           "message": {"message_id": 4, "date": int(time.time())}}})
         self.assertEqual(len(broker.open_trades()), 1)
 
     def test_emergency_stop_blocks_new_trades(self):
@@ -435,6 +455,7 @@ class BotTests(unittest.TestCase):
         bot.tick()
         self.assertEqual(broker.open_trades(), [])
         send(bot, "/resume")
+        confirm(bot, api)
         self.assertFalse(bot.halted())
 
     def test_strategy_toggle_and_watchlist(self):
@@ -456,19 +477,12 @@ class BotTests(unittest.TestCase):
         self.assertIn("Bybit demo account", api.sent[-1])
         self.assertIn("Realised", api.sent[-1])
 
-    def test_testtrade_round_trip_is_kept_out_of_reports(self):
-        bot, api, conn, broker, _ = make_bot(env="demo")
-        send(bot, "/testtrade")
-        self.assertIn("TEST OK", api.sent[-1])
-        self.assertEqual(conn.execute("SELECT environment FROM trades").fetchone()[0], "demo_test")
-        self.assertEqual(broker.open_trades(), [])
-        send(bot, "/report")
-        self.assertIn("no closed trades", api.sent[-1])
-
-    def test_testtrade_refused_in_simulation(self):
-        bot, api, *_ = make_bot()
-        send(bot, "/testtrade")
-        self.assertIn("only works in Bybit demo", api.sent[-1])
+    def test_testtrade_is_disabled(self):
+        for env in ("demo", "sim"):
+            bot, api, conn, broker, _ = make_bot(env=env)
+            send(bot, "/testtrade BTC")
+            self.assertIn("DISABLED", api.sent[-1])
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM trades").fetchone()[0], 0)
 
     def test_unconfirmed_fill_halts_trading(self):
         bot, api, conn, broker, _ = make_bot(env="demo", client=FakeDemoClient(fail_fill=True))
@@ -775,8 +789,7 @@ class RegressionFromLiveRun(unittest.TestCase):
 
     def test_testtrade_orders_do_not_trigger_a_reconcile_mismatch(self):
         bot, api, conn, broker, _ = make_bot(env="demo")
-        send(bot, "/testtrade")
-        self.assertIn("TEST OK", api.sent[-1])
+        round_trip(broker)
         issues = reconcile(conn, broker.client, "exchange_demo", ["BTC/USDT"], {"BTC/USDT": 100.0})[0]
         self.assertEqual([i for i in issues if i.level == "CRITICAL"], [])
 
@@ -857,6 +870,7 @@ class DecisionData(unittest.TestCase):
         orders = conn.execute("SELECT * FROM execution_orders WHERE side='Buy'").fetchall()
         self.assertTrue(orders and orders[0]["status"] == "filled" and orders[0]["slippage_pct"] > 0)
         send(bot, "/close BTC")
+        confirm(bot, api)
         self.assertTrue(conn.execute("SELECT COUNT(*) FROM execution_orders WHERE side='Sell'").fetchone()[0] >= 1)
         send(bot, "/stop")
         self.assertEqual(conn.execute("SELECT COUNT(*) FROM risk_events WHERE kind='manual_stop'").fetchone()[0], 1)
@@ -991,6 +1005,7 @@ class NewRiskControls(unittest.TestCase):
         bot.check_drawdown()
         self.assertEqual(len(api.sent), n)                    # not repeated
         send(bot, "/resume")
+        confirm(bot, api)
         self.assertIn("reference was reset", api.sent[-1])
         bot.check_drawdown()
         self.assertFalse(bot.halted())
@@ -1018,9 +1033,11 @@ class DashboardTests(unittest.TestCase):
     def test_auto_and_stop_buttons(self):
         bot, api, conn, *_ = make_bot()
         before = bot.mode()
-        bot.handle_update({"update_id": 1, "callback_query": {"id": "c", "from": {"id": OWNER}, "data": "m:auto", "message": {"message_id": 5}}})
+        bot.handle_update({"update_id": 1, "callback_query": {"id": "c1", "from": {"id": OWNER}, "data": "m:auto",
+                           "message": {"message_id": 5, "date": int(time.time())}}})
         self.assertNotEqual(bot.mode(), before)
-        bot.handle_update({"update_id": 2, "callback_query": {"id": "c", "from": {"id": OWNER}, "data": "m:stop", "message": {"message_id": 5}}})
+        bot.handle_update({"update_id": 2, "callback_query": {"id": "c2", "from": {"id": OWNER}, "data": "m:stop",
+                           "message": {"message_id": 5, "date": int(time.time())}}})
         self.assertTrue(bot.halted())
         labels = [b["text"] for row in api.edits[-1]["reply_markup"]["inline_keyboard"] for b in row]
         self.assertIn("▶ Resume", labels)
@@ -1148,8 +1165,7 @@ class AccountingTests(unittest.TestCase):
         self.assertEqual(self.conn.execute("SELECT COUNT(*) FROM exchange_fills WHERE exec_id='ord1-x'").fetchone()[0], 1)
 
     def test_testtrade_leaves_everything_reconciled(self):
-        send(self.bot, "/testtrade")
-        self.assertIn("TEST OK", self.api.sent[-1])
+        round_trip(self.bot.broker)
         self.assertEqual(led.unexplained(self.conn, "exchange_demo", self.client.wallet_balances()), {})
         issues = reconcile(self.conn, self.client, "exchange_demo", ["BTC/USDT"], {"BTC/USDT": 100.0})[0]
         self.assertEqual(issues, [])
@@ -1393,6 +1409,7 @@ class RecoveryAndAdoption(unittest.TestCase):
         broker.open_position(sig, 10.0)
         client.fail_fill = True
         send(bot, "/close BTC")
+        confirm(bot, api)
         self.assertEqual([p["kind"] for p in bot.pending()], ["sell"])
         sells = [o for o in client.orders if o[0] == "Sell"]
         bot.last_scan = 0
@@ -1623,6 +1640,7 @@ class UniverseAndGates(unittest.TestCase):
         send(bot, "/auto on")
         bot.tick()
         send(bot, "/close BTC")
+        confirm(bot, api)
         send(bot, "/execution")
         self.assertIn("Execution quality", api.sent[-1])
         bot.risk_event("startup", "v-test started")

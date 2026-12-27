@@ -32,6 +32,7 @@ from astra_safety import is_owner
 from astra_stats import format_stats, strategy_stats
 from astra_strategies import STRATEGIES as _RAW_STRATEGIES, Signal
 import astra_assistant
+import astra_commands
 import astra_knowledge
 import astra_gate
 
@@ -84,7 +85,7 @@ HELP = (
     "/baseline - show or correct the 'started with' amount\n"
     "/adopt - take over coins Astra bought but never recorded (/adopt confirm)\n"
     "/history DOGE - Bybit's own record of fills for a coin (who bought it, and is it recorded)\n"
-    "/backup  /testtrade  /fund 10000\n"
+    "/backup  /fund 10000\n"
     "/stop (or /kill) - emergency stop   /resume"
 )
 
@@ -113,6 +114,7 @@ class Bot:
         self.research = None          # Stage 6 signal-only monitor; set by main.py
         self.env = broker.environment
         self.offset = 0
+        self.started = time.time()        # trading commands sent before this are never run
         self.last_scan = 0.0
         self.last_verify = 0.0
         self.last_reconcile = 0.0
@@ -347,6 +349,8 @@ class Bot:
     def alert_and_halt(self, text, reason=""):
         if not (reason == "pending_fill" and self.halted()):
             set_state(self.conn, "halt_reason", reason)
+        if not self.halted():
+            set_state(self.conn, "stop_seq", str(int(get_state(self.conn, "stop_seq", "0")) + 1))
         self.risk_event("emergency_stop", text)
         set_state(self.conn, "halted", "1")
         self.backup_now("emergency stop")
@@ -440,6 +444,19 @@ class Bot:
         self.tick()
         beat()
 
+    def emergency_stop(self, key):
+        try:
+            done = astra_commands.handled(self.conn, key)
+        except Exception:
+            done = False                       # cannot tell: stopping again is safe
+        if done:
+            return self.say("That STOP was already applied once. Emergency stop is %s now." % ("ON" if self.halted() else "OFF"))
+        self.say(self.cmd_stop([]))
+        try:
+            astra_commands.mark(self.conn, key)
+        except Exception:
+            log.warning("could not record the handled STOP")
+
     def handle_update(self, u):
         if "callback_query" in u:
             cq = u["callback_query"]
@@ -449,12 +466,35 @@ class Bot:
                 self.api.call("answerCallbackQuery", callback_query_id=cq["id"])
             except ExchangeError:
                 pass
-            self.on_button(cq.get("data", ""), cq.get("message", {}).get("message_id"))
+            data, msg = cq.get("data", ""), cq.get("message") or {}
+            if data == "m:stop":
+                self.emergency_stop("stop:c:%s" % cq.get("id", u.get("update_id")))
+                return self.send_menu(msg.get("message_id"))
+            if astra_commands.is_trading_button(data):
+                # Telegram does not say when a button was tapped, so the age of the message carrying it is used
+                shown = msg.get("edit_date") or msg.get("date")
+                keys = ["c:%s" % cq.get("id", u.get("update_id")), "b:%s:%s:%s" % (msg.get("message_id"), shown, data)]
+                why = astra_commands.refuse(self.conn, keys, shown, self.started)
+                if why:
+                    return self.say("Not done: that button was not acted on because %s. Open /menu or send the command again." % why)
+            self.on_button(data, msg.get("message_id"))
         elif "message" in u:
             m = u["message"]
             if not is_owner(self.s, m.get("from", {}).get("id")):
                 return
             text = (m.get("text") or "").strip()
+            command = "/" + BUTTONS[text] if text in BUTTONS else text
+            kind = astra_commands.emergency(command) if command.startswith("/") else None
+            if kind == "run":
+                return self.emergency_stop("stop:m:%s:%s" % (u.get("update_id"), m.get("date")))
+            if kind == "unclear":
+                return self.say("NOT APPLIED: send /stop on its own to stop all new orders.")
+            if command.startswith("/") and astra_commands.is_trading_command(command) and command != "/auto":
+                keys = ["m:%s:%s" % (u.get("update_id"), m.get("date"))]
+                why = astra_commands.refuse(self.conn, keys, m.get("date"), self.started)
+                if why:
+                    return self.say("NOT APPLIED: %s was ignored because %s. Send it again if you still want it."
+                                    % (command.split()[0].upper(), why))
             if text in BUTTONS:
                 self.on_tap(BUTTONS[text])
             elif text.startswith("/"):
@@ -475,7 +515,7 @@ class Bot:
         if action == "stop":
             return self.say(self.cmd_stop([]))
         if action == "resume":
-            return self.say("Allow new orders again?", confirm_buttons("✅ Yes, resume", "m:resume"))
+            return self.on_command("/resume")
         if action == "auto" and not self.s.strategy_entries:
             return self.say(self.cmd_auto([]))
         if action == "auto":
@@ -534,7 +574,7 @@ class Bot:
         lines = ["%s ASTRA v%s · %s" % ("🔴" if self.halted() else "🟢", VERSION, self.broker.label),
                  "━━━━━━━━━━━━━━━━━━",
                  "🔒 Strategy buys: %s" % ("on" if self.s.strategy_entries else "OFF - no auto orders, no buy prompts"),
-                 "🧪 Test trades: /testtrade | 🛡 Stops and targets: /protect",
+                 "🧪 Test buys: disabled | 🛡 Stops and targets: /protect",
                  "💰 Equity  $%.2f" % s["equity"],
                  "📈 Change  %s (%+.2f%%)" % (_money(s["change"]), pct),
                  "   ├ Realised (closed, after fees)  %s" % _money(s["realised"]),
@@ -932,8 +972,8 @@ class Bot:
             self.say(self.cmd_stop([]))
             return self.send_menu(message_id)
         if view == "resume":
-            self.say(self.cmd_resume([]))
-            return self.send_menu(message_id)
+            reply = self.cmd_resume([])
+            return self.say(reply) if reply else None
         if view.startswith("chart_"):
             msg = self.cmd_chart([view[6:]])
             return self.say(msg) if msg else None
@@ -1002,6 +1042,14 @@ class Bot:
         row = next((t for t in self.broker.open_trades() if t["symbol"] == sym), None)
         if not row:
             return "No open trade for %s." % sym
+        self.say("Sell %.6g %s now at market? This closes the position. The button works for 60 seconds." % (row["qty"], sym),
+                 confirm_buttons("✅ Yes, sell %s" % sym.split("/")[0], "yes:close:%d" % row["id"]))
+
+    def do_close(self, ref):
+        row = next((t for t in self.broker.open_trades() if str(t["id"]) == ref), None)
+        if not row:
+            return "That position is no longer open. Nothing was sold."
+        sym = row["symbol"]
         try:
             price = self.market.get_price(sym)
             pnl = self.broker.close_trade(row["id"], price, "manual")
@@ -1015,14 +1063,26 @@ class Bot:
         return self.sell_message(row["id"], sym, "manual", pnl)
 
     def cmd_stop(self, a):
-        self.risk_event("manual_stop", "emergency stop activated by owner")
         set_state(self.conn, "halted", "1")
+        self.risk_event("manual_stop", "emergency stop activated by owner")
         set_state(self.conn, "halt_reason", "manual")
+        set_state(self.conn, "stop_seq", str(int(self.stop_number()) + 1))
         self.backup_now("emergency stop")
         return ("EMERGENCY STOP ACTIVATED: no new orders. Open trades keep their stop-loss and target "
-                "(watched by Astra). /resume to restart.")
+                "and stay protected. /resume to restart.")
+
+    def stop_number(self):
+        return get_state(self.conn, "stop_seq", "0")
 
     def cmd_resume(self, a):
+        if not self.halted():
+            return "Astra is not stopped."
+        self.say("Allow new orders again? The button works for 60 seconds.",
+                 confirm_buttons("✅ Yes, resume", "yes:resume:%s" % self.stop_number()))
+
+    def do_resume(self, ref):
+        if ref != self.stop_number():
+            return "NOT resumed: a newer stop arrived after that button was shown. Send /resume again if you still want to."
         set_state(self.conn, "halted", "0")
         set_state(self.conn, "halt_reason", "")
         set_state(self.conn, "backup_hold", "0")
@@ -1080,40 +1140,8 @@ class Bot:
         return self.run_reconcile(auto=False)
 
     def cmd_testtrade(self, a):
-        """Buys about $25 of a coin on the Bybit DEMO account and sells it straight back,
-        so you can confirm orders really appear in Bybit. Kept out of all reports."""
-        if self.env != "exchange_demo":
-            return "/testtrade only works in Bybit demo mode."
-        if self.halted():
-            return "Emergency stop is active. Send /resume first."
-        sym = _norm(a[0]) if a else "BTC/USDT"
-        try:
-            price = self.market.get_price(sym)
-            sig = Signal(sym, "1h", 0.0, price, price * 0.98, price * 1.04, 2.0, "test",
-                         "order-flow test", True, "", "test")
-            tid = self.broker.open_position(sig, 25.0 / price)
-            if tid is None:
-                return "Test buy was not placed: %s" % (self.broker.last_error or "unknown reason")
-        except FillUncertain as exc:
-            self.alert_and_halt("test order on %s: %s" % (sym, exc))
-            return "Test not confirmed."
-        except ExchangeError as exc:
-            return "Test failed before buying: %s" % exc
-        try:
-            pnl = self.broker.close_trade(tid, price, "manual")
-        except FillUncertain as exc:
-            self.alert_and_halt("test sell on %s: %s" % (sym, exc))
-            return "Test buy worked but the sell was not confirmed."
-        except ExchangeError as exc:
-            return ("Test buy worked, but the sell failed: %s\nThe test position stays open and Astra will "
-                    "manage it. You can also send /close %s." % (exc, sym.split("/")[0]))
-        t = self.conn.execute("SELECT * FROM trades WHERE id=?", (tid,)).fetchone()
-        self.conn.execute("UPDATE trades SET environment='demo_test' WHERE id=?", (tid,))
-        self.conn.commit()
-        self.backup_now("test trade")
-        return ("TEST OK on %s\nBought and sold about $25. Entry %.6g, exit %.6g, result %s, fees $%.4f.\n"
-                "Now open Bybit > Demo Trading > Orders to see both orders. Kept out of /report.") % (
-            sym, t["entry_price"], t["exit_price"], _money(pnl), t["fees"])
+        return ("/testtrade is DISABLED for safety. It places no orders. A confirmed, limited test runner is still "
+                "awaiting your approval.")
 
     # ---------- accounting ----------
     def _books(self):
@@ -1467,6 +1495,13 @@ class Bot:
         if data.startswith("m:"):
             return self.on_menu(data[2:], message_id)
         action, _, sid = data.partition(":")
+        if action == "yes":
+            what, _, ref = sid.partition(":")
+            if what == "resume":
+                return self.say(self.do_resume(ref))
+            if what == "close":
+                return self.say(self.do_close(ref))
+            return
         if action != "no" and not self.s.strategy_entries:
             return self.say("Strategy buys are switched off. Nothing was ordered.")
         row = self.conn.execute("SELECT * FROM signals WHERE id=?", (sid,)).fetchone() if sid.isdigit() else None

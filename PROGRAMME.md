@@ -89,3 +89,7 @@ Re-upload the previous files. The added column and view do no harm to v1.6.1, bu
 - Stop-loss and take-profit rest on Bybit as spot conditional orders (astra_protect.py); /protect [on|off]; table protection.
   Not yet confirmed against real Bybit demo.
 - Persistent buttons under the chat.
+
+## v1.18.1
+- Strategy buys and /testtrade disabled. Trading commands expire and cannot repeat (astra_commands.py); /stop and /kill are
+  exempt from expiry. /resume and /close need a confirmation tap. Phase A step 2 not started.

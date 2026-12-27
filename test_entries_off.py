@@ -61,13 +61,6 @@ class EntriesOff(unittest.TestCase):
         bot.execute(sid, SIG)
         self.assertEqual(buys(client), [])
 
-    def test_controlled_test_trade_still_works(self):
-        bot, api, conn, br, client = locked()
-        bot.init_accounting()
-        send(bot, "/testtrade")
-        self.assertIn("TEST OK", api.sent[-1])
-        self.assertEqual(len(buys(client)), 1)
-
     def test_existing_position_stays_managed(self):
         bot, api, conn, br, client = locked()
         br.allow_strategy_entries = True

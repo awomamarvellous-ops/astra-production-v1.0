@@ -1,4 +1,4 @@
-# ASTRA v1.17.0 - demo only, spot only
+# ASTRA v1.18.1 - demo only, spot only
 
 A Telegram-controlled research bot for a Bybit **demo** account. It has no live trading and no leverage.
 **No strategy in it has a proven edge.** In testing, the four strategies it trades lost money after costs.
@@ -8,7 +8,7 @@ A Telegram-controlled research bot for a Bybit **demo** account. It has no live 
 2. Extract the ZIP. In Chrome open your GitHub repository (Desktop site) > Add file > Upload files > select every file > Commit.
    Hidden files (.env.example, .gitignore) are optional. There are no folders.
 3. If you changed settings in config.yaml, make the same changes in the new one before uploading.
-4. After Render redeploys, send: `/status` (v1.17.0), `/positions`, `/reconcile`, `/incidents`.
+4. After Render redeploys, send: `/status` (v1.18.1), `/positions`, `/reconcile`, `/incidents`.
 
 ## First install
 Render > New > Web Service > your repository. Region Frankfurt or Singapore (not US). Build `pip install -r requirements.txt`,
@@ -39,6 +39,9 @@ open: check the Bybit app and cancel any leftover order.
 Buttons stay under the chat; send `/menu` if you do not see them.
 
 `/menu` `/status` `/positions` `/risk` `/stop` `/resume` `/backup` `/incidents`
+
+`/stop` and `/kill` work at any age. `/resume` and `/close` ask for a confirmation tap. Other trading commands expire after 60
+seconds. `/testtrade` is disabled.
 Research, none of which places an order: `/conditions` `/research` `/exits` `/ml` `/backtest all` `/portfolio all`
 Questions: `/ask ...` `/code ...`. Full list: `/help`.
 
@@ -48,7 +51,7 @@ automatic entries; open positions are still watched. Optional AI for Botler: `AS
 `ASTRA_LLM_MODEL`; source code is sent to it only with `ASTRA_LLM_SHARE_CODE=1`.
 
 ## Tests and research
-`python -m unittest discover` runs 279 offline tests. Research scripts need research_requirements.txt and candle history
+`python -m unittest discover` runs 301 offline tests. Research scripts need research_requirements.txt and candle history
 (`/data export`); they are not needed to run the bot. See PROGRAMME.md, ARCHITECTURE.md, EVALUATION.md and STAGE*_REPORT.md.
 Older version notes are in HISTORY.md.
 

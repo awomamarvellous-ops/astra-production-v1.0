@@ -1,4 +1,5 @@
 """Stop-loss and take-profit resting on the exchange, and the persistent buttons. Run: python -m unittest test_bybit_stops"""
+import time
 import unittest
 
 from astra_db import set_state
@@ -176,7 +177,7 @@ class OnExchange(unittest.TestCase):
 
 class Buttons(unittest.TestCase):
     def tap(self, bot, text):
-        bot.handle_update({"update_id": 1, "message": {"from": {"id": bot.s.owner_id}, "text": text}})
+        bot.handle_update({"update_id": 1, "message": {"from": {"id": bot.s.owner_id}, "text": text, "date": int(time.time())}})
 
     def test_every_button_does_something(self):
         for label in BUTTONS:

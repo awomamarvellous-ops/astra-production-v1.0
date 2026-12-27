@@ -185,6 +185,7 @@ def connect(db_path):
     conn.executescript(SCHEMA)
     conn.execute(astra_intents.SCHEMA)
     conn.execute(PROTECTION_SCHEMA)
+    conn.execute("CREATE TABLE IF NOT EXISTS handled_commands(key TEXT PRIMARY KEY, at REAL NOT NULL)")
     for statement in RESEARCH_SCHEMA:
         conn.execute(statement)
     wanted = {"signals": [("strategy", "TEXT DEFAULT 'trend_momentum'"), ("decision_id", "INTEGER")],
