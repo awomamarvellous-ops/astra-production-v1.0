@@ -188,6 +188,10 @@ def connect(db_path):
     conn.execute("CREATE TABLE IF NOT EXISTS demotest(id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, kind TEXT NOT NULL, "
                  "status TEXT NOT NULL, token TEXT, trade_id INTEGER, link TEXT, created REAL NOT NULL, data TEXT)")
     conn.execute("CREATE TABLE IF NOT EXISTS demotest_events(session INTEGER NOT NULL, at REAL NOT NULL, text TEXT NOT NULL)")
+    conn.execute("CREATE TABLE IF NOT EXISTS recovery_checkpoint(environment TEXT NOT NULL, symbol TEXT NOT NULL, "
+                 "scanned_to INTEGER NOT NULL, PRIMARY KEY(environment, symbol))")
+    conn.execute("CREATE TABLE IF NOT EXISTS recovery_orders(environment TEXT NOT NULL, order_id TEXT NOT NULL, symbol TEXT, "
+                 "category TEXT NOT NULL, detail TEXT, updated REAL, PRIMARY KEY(environment, order_id))")
     conn.execute("CREATE TABLE IF NOT EXISTS handled_commands(key TEXT PRIMARY KEY, at REAL NOT NULL)")
     for statement in RESEARCH_SCHEMA:
         conn.execute(statement)

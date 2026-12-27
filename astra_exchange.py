@@ -84,19 +84,50 @@ class DemoClient:
     def wallet_balances(self):
         return {c["coin"]: float(c.get("walletBalance") or 0) for c in self._wallet().get("coin", [])}
 
+    def _pages(self, path, params, max_pages=200):
+        """Every page of a list, or an error. A partial list is never returned."""
+        out, cursor, seen = [], "", set()
+        for _ in range(max_pages):
+            res = self._request("GET", path, dict(params, cursor=cursor) if cursor else dict(params))
+            out += res.get("list", [])
+            cursor = res.get("nextPageCursor") or ""
+            if not cursor:
+                return out
+            if cursor in seen:
+                raise ExchangeError("pagination repeated a page on %s" % path)
+            seen.add(cursor)
+        raise ExchangeError("too many pages on %s" % path)
+
     def open_orders(self, symbol):
-        res = self._request("GET", "/v5/order/realtime", {"category": "spot", "symbol": to_bybit_symbol(symbol), "limit": 50})
-        return [{"orderId": o.get("orderId"), "link": o.get("orderLinkId", ""), "side": o.get("side"),
-                 "status": o.get("orderStatus")} for o in res.get("list", [])]
+        """All resting orders, including stop and target (conditional) orders."""
+        out = {}
+        for kind in ("Order", "StopOrder", "tpslOrder"):
+            for o in self._pages("/v5/order/realtime", {"category": "spot", "symbol": to_bybit_symbol(symbol),
+                                                        "orderFilter": kind, "limit": 50}):
+                out[o.get("orderId")] = {"orderId": o.get("orderId"), "link": o.get("orderLinkId", ""), "side": o.get("side"),
+                                         "status": o.get("orderStatus")}
+        return list(out.values())
+
+    @staticmethod
+    def _fill(e):
+        return {"orderId": e.get("orderId"), "link": e.get("orderLinkId", ""), "side": e.get("side"),
+                "qty": float(e.get("execQty") or 0), "time": int(e.get("execTime") or 0), "exec_id": e.get("execId") or "",
+                "price": float(e.get("execPrice") or 0), "fee": float(e.get("execFee") or 0), "fee_coin": e.get("feeCurrency", "")}
+
+    def execution_history(self, symbol, start_ms, end_ms):
+        """Every fill in a period, walked in the 7-day windows Bybit allows. Duplicates across windows are removed."""
+        out, window = {}, 7 * 86_400_000
+        while start_ms < end_ms:
+            stop = min(start_ms + window, end_ms)
+            for n, e in enumerate(self._pages("/v5/execution/list", {"category": "spot", "symbol": to_bybit_symbol(symbol),
+                                                                    "startTime": start_ms, "endTime": stop, "limit": 100})):
+                out[e.get("execId") or "noid-%d-%d" % (start_ms, n)] = self._fill(e)
+            start_ms = stop
+        return sorted(out.values(), key=lambda f: (f["time"], f["exec_id"]))
 
     def recent_executions(self, symbol, hours=24):
-        start = int((time.time() - hours * 3600) * 1000)
-        res = self._request("GET", "/v5/execution/list", {"category": "spot", "symbol": to_bybit_symbol(symbol),
-                                                          "startTime": start, "limit": 100})
-        return [{"orderId": e.get("orderId"), "link": e.get("orderLinkId", ""), "side": e.get("side"),
-                 "qty": float(e.get("execQty") or 0), "time": int(e.get("execTime") or 0),
-                 "exec_id": e.get("execId") or "", "price": float(e.get("execPrice") or 0),
-                 "fee": float(e.get("execFee") or 0), "fee_coin": e.get("feeCurrency", "")} for e in res.get("list", [])]
+        now = int(time.time() * 1000)
+        return self.execution_history(symbol, now - int(hours * 3_600_000), now + 60_000)
 
     def apply_funds(self, coin, amount):
         return self._request("POST", "/v5/account/demo-apply-money",
@@ -171,18 +202,12 @@ class DemoClient:
                 "fee": float(o.get("cumExecFee") or 0), "side": o.get("side")}
 
     def executions(self, symbol, order_id):
-        res = self._request("GET", "/v5/execution/list", {
-            "category": "spot", "symbol": to_bybit_symbol(symbol), "orderId": order_id})
-        out, seen = [], set()
-        for e in res.get("list", []):
-            key = e.get("execId")
-            if key in seen:
-                continue
-            seen.add(key)
-            out.append({"qty": float(e["execQty"]), "price": float(e["execPrice"]),
-                        "fee": float(e.get("execFee") or 0), "fee_coin": e.get("feeCurrency", ""),
-                        "exec_id": key, "time": int(e.get("execTime") or 0)})
-        return out
+        out = {}
+        for e in self._pages("/v5/execution/list", {"category": "spot", "symbol": to_bybit_symbol(symbol), "orderId": order_id,
+                                                    "limit": 100}):
+            f = self._fill(e)
+            out[f["exec_id"]] = f
+        return [{k: f[k] for k in ("qty", "price", "fee", "fee_coin", "exec_id", "time")} for f in out.values()]
 
 
 def new_link_id():

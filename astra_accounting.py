@@ -10,7 +10,9 @@ from astra_exchange import ExchangeError
 def record_fills(conn, env, symbol, side, order_id, link_id, execs, trade_id=None):
     """Stores each execution once. Safe to call again for the same order: duplicates are ignored."""
     for i, e in enumerate(execs):
-        exec_id = e.get("exec_id") or "%s-%d" % (order_id, i)
+        exec_id = e.get("exec_id") or ("%s-%d" % (order_id, i) if str(order_id).startswith("sim-") else "")
+        if not exec_id:
+            continue
         conn.execute(
             "INSERT OR IGNORE INTO exchange_fills(environment, exec_id, order_id, link_id, symbol, side, qty, price, fee, "
             "fee_coin, exec_time, trade_id) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",

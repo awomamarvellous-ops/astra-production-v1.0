@@ -36,6 +36,7 @@ import astra_assistant
 import astra_commands
 import astra_manifest
 from astra_demotest import DemoTest
+from astra_recovery import Recovery
 import astra_knowledge
 import astra_gate
 
@@ -80,6 +81,7 @@ HELP = (
     "/code [words] - search Astra's own code (read-only)\n"
     "/protect [on|off] - stop-loss and take-profit resting on Bybit (off asks to confirm)\n"
     "/demotest [stop|target ETH|cleanup] - confirmed $20 execution test on Bybit demo\n"
+    "/recovery - compare Bybit history with Astra's records (read-only on the exchange)\n"
     "/ml - machine learning scores and their track record (advice only)\n"
     "/exits - what other exit methods would do with open trades (changes nothing)\n"
     "/research [csv|on|off] - signal-only forward test, no orders\n"
@@ -113,6 +115,7 @@ class Bot:
         self.broker, self.backup, self.guard = broker, backup, guard
         set_state(conn, "protect_off_token", "")          # a restart cancels any waiting confirmation
         self.demotest = DemoTest(self)
+        self.recovery = Recovery(self)
         broker.allow_strategy_entries = settings.strategy_entries
         if not settings.strategy_entries:          # old buy prompts must not stay tappable
             conn.execute("UPDATE signals SET status='expired', reject_reason='strategy entries switched off' WHERE status='pending'")
@@ -295,7 +298,27 @@ class Bot:
         if old:
             set_state(self.conn, "pending_orders", "[]")
 
+    def startup_recovery(self):
+        """Settle saved orders, then compare with Bybit and say what was found."""
+        if not self.recovery.available():
+            return
+        try:
+            self.recover_pending()
+            self.say(self.recovery.run())
+        except Exception:
+            log.error("startup recovery failed:\n%s", traceback.format_exc())
+            self.say("⚠️ The startup recovery check FAILED to run. Send /recovery to try again.")
+
+    def cmd_recovery(self, a):
+        self.recover_pending()
+        return self.recovery.run()
+
     def recover_pending(self):
+        try:
+            if self.recovery.client is not None:
+                self.recovery.backfill()
+        except ExchangeError as exc:
+            log.warning("fill backfill: %s", exc)
         self.import_old_pending()
         items = self.pending()
         if not items:
@@ -553,7 +576,7 @@ class Bot:
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
             "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/llm": self.cmd_llm, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/portfolio": lambda a: astra_research.cmd_portfolio(self, a),
-            "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits, "/ml": self.cmd_ml, "/code": self.cmd_code, "/protect": self.cmd_protect, "/demotest": lambda a: self.demotest.command(a),
+            "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits, "/ml": self.cmd_ml, "/code": self.cmd_code, "/protect": self.cmd_protect, "/recovery": self.cmd_recovery, "/demotest": lambda a: self.demotest.command(a),
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
@@ -1627,6 +1650,10 @@ class Bot:
             self.demotest.tick()             # progress a confirmed test; never buys
         except Exception:
             log.error("demo test failed:\n%s", traceback.format_exc())
+        try:
+            self.recovery.tick()             # records only; hourly
+        except Exception:
+            log.error("recovery failed:\n%s", traceback.format_exc())
         for sym in list(dict.fromkeys(t["symbol"] for t in self.broker.open_trades())):
             try:
                 self.check_exits(sym)

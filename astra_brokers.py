@@ -289,7 +289,7 @@ class DemoBroker(BrokerBase):
         if s["avg"] <= 0:
             return []
         return [{"qty": s["qty"], "price": s["avg"], "fee": s["fee"], "fee_coin": base if side == "Buy" else quote,
-                 "exec_id": "%s-summary" % order_id, "time": int(time.time() * 1000)}]
+                 "exec_id": "", "time": int(time.time() * 1000)}]
 
     def open_position(self, signal, qty, signal_id=None):
         if not self.allow_strategy_entries:

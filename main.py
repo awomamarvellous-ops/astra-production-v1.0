@@ -76,6 +76,7 @@ def main():
         VERSION, broker.label, restore_note, ("\n" + broker_note) if broker_note else ""))
     bot.show_keyboard()
     bot.protect()
+    bot.startup_recovery()              # after protection is back in place
     bot.risk_event("startup", "v%s started; database: %s" % (VERSION, restore_note))
     log.info("Astra is running.")
     while True:
