@@ -185,6 +185,9 @@ def connect(db_path):
     conn.executescript(SCHEMA)
     conn.execute(astra_intents.SCHEMA)
     conn.execute(PROTECTION_SCHEMA)
+    conn.execute("CREATE TABLE IF NOT EXISTS demotest(id INTEGER PRIMARY KEY AUTOINCREMENT, symbol TEXT NOT NULL, kind TEXT NOT NULL, "
+                 "status TEXT NOT NULL, token TEXT, trade_id INTEGER, link TEXT, created REAL NOT NULL, data TEXT)")
+    conn.execute("CREATE TABLE IF NOT EXISTS demotest_events(session INTEGER NOT NULL, at REAL NOT NULL, text TEXT NOT NULL)")
     conn.execute("CREATE TABLE IF NOT EXISTS handled_commands(key TEXT PRIMARY KEY, at REAL NOT NULL)")
     for statement in RESEARCH_SCHEMA:
         conn.execute(statement)

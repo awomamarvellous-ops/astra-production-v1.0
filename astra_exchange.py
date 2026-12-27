@@ -136,7 +136,8 @@ class DemoClient:
             rows = self._request("GET", path, dict(base, **extra)).get("list", [])
             if rows:
                 o = rows[0]
-                return {"orderId": o.get("orderId"), "status": o.get("orderStatus"), "qty": float(o.get("cumExecQty") or 0)}
+                return {"orderId": o.get("orderId"), "status": o.get("orderStatus"), "qty": float(o.get("cumExecQty") or 0),
+                        "side": o.get("side"), "order_qty": float(o.get("qty") or 0), "trigger": float(o.get("triggerPrice") or 0)}
         return None
 
     def cancel_trigger(self, symbol, link_id):

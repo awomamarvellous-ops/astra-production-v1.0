@@ -97,3 +97,7 @@ Re-upload the previous files. The added column and view do no harm to v1.6.1, bu
 ## v1.18.2
 - /protect off needs a one-time confirmation (expires in 60 seconds, cancelled by restart).
 - A stop or target counts as cancelled only when Bybit shows it cancelled, not when the request is accepted.
+
+## v1.19.0
+- Phase A step 2: /demotest (astra_demotest.py). One confirmed buy, one resting order, evidence report. Observed results come
+  only from real demo runs; offline tests are simulated.

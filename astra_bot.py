@@ -34,6 +34,7 @@ from astra_stats import format_stats, strategy_stats
 from astra_strategies import STRATEGIES as _RAW_STRATEGIES, Signal
 import astra_assistant
 import astra_commands
+from astra_demotest import DemoTest
 import astra_knowledge
 import astra_gate
 
@@ -77,6 +78,7 @@ HELP = (
     "/conditions [COIN] - detailed market conditions and why (description only)\n"
     "/code [words] - search Astra's own code (read-only)\n"
     "/protect [on|off] - stop-loss and take-profit resting on Bybit (off asks to confirm)\n"
+    "/demotest [stop|target ETH|cleanup] - confirmed $20 execution test on Bybit demo\n"
     "/ml - machine learning scores and their track record (advice only)\n"
     "/exits - what other exit methods would do with open trades (changes nothing)\n"
     "/research [csv|on|off] - signal-only forward test, no orders\n"
@@ -109,6 +111,7 @@ class Bot:
         self.s, self.conn, self.api, self.market = settings, conn, api, market
         self.broker, self.backup, self.guard = broker, backup, guard
         set_state(conn, "protect_off_token", "")          # a restart cancels any waiting confirmation
+        self.demotest = DemoTest(self)
         broker.allow_strategy_entries = settings.strategy_entries
         if not settings.strategy_entries:          # old buy prompts must not stay tappable
             conn.execute("UPDATE signals SET status='expired', reject_reason='strategy entries switched off' WHERE status='pending'")
@@ -549,7 +552,7 @@ class Bot:
             "/tradable": self.cmd_tradable, "/baseline": self.cmd_baseline,
             "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/llm": self.cmd_llm, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/portfolio": lambda a: astra_research.cmd_portfolio(self, a),
-            "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits, "/ml": self.cmd_ml, "/code": self.cmd_code, "/protect": self.cmd_protect,
+            "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits, "/ml": self.cmd_ml, "/code": self.cmd_code, "/protect": self.cmd_protect, "/demotest": lambda a: self.demotest.command(a),
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
@@ -576,7 +579,7 @@ class Bot:
         lines = ["%s ASTRA v%s · %s" % ("🔴" if self.halted() else "🟢", VERSION, self.broker.label),
                  "━━━━━━━━━━━━━━━━━━",
                  "🔒 Strategy buys: %s" % ("on" if self.s.strategy_entries else "OFF - no auto orders, no buy prompts"),
-                 "🧪 Test buys: disabled | 🛡 Stops and targets: /protect",
+                 "🧪 Test buys: only by /demotest, confirmed, max $20 | 🛡 /protect",
                  "💰 Equity  $%.2f" % s["equity"],
                  "📈 Change  %s (%+.2f%%)" % (_money(s["change"]), pct),
                  "   ├ Realised (closed, after fees)  %s" % _money(s["realised"]),
@@ -1501,6 +1504,9 @@ class Bot:
             what, _, ref = sid.partition(":")
             if what == "resume":
                 return self.say(self.do_resume(ref))
+            if what in ("demobuy", "democlean"):
+                reply = (self.demotest.confirm if what == "demobuy" else self.demotest.confirm_cleanup)(ref)
+                return self.say(reply) if reply else None
             if what == "protect_off":
                 return self.say(self.do_protect_off(ref))
             if what == "close":
@@ -1601,6 +1607,10 @@ class Bot:
         wl = self.watchlist()
         # 1) protect every open position first, watched or not; one coin's failure never blocks another
         self.protect()
+        try:
+            self.demotest.tick()             # progress a confirmed test; never buys
+        except Exception:
+            log.error("demo test failed:\n%s", traceback.format_exc())
         for sym in list(dict.fromkeys(t["symbol"] for t in self.broker.open_trades())):
             try:
                 self.check_exits(sym)

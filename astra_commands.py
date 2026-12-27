@@ -8,7 +8,8 @@ import time
 MAX_AGE = 60                      # seconds
 EMERGENCY = {"/stop", "/kill"}
 ALWAYS = {"/resume", "/close", "/auto", "/strategy", "/watch", "/fund", "/confirmaccount"}
-WITH_ARGUMENT = {"/protect": ("on", "off"), "/adopt": ("confirm",), "/accept": ("confirm",)}
+WITH_ARGUMENT = {"/protect": ("on", "off"), "/adopt": ("confirm",), "/accept": ("confirm",),
+                 "/demotest": ("stop", "target", "cleanup")}
 ANY_ARGUMENT = {"/gate", "/baseline"}
 
 
