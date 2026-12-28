@@ -33,6 +33,7 @@ from astra_safety import is_owner
 from astra_stats import format_stats, strategy_stats
 from astra_strategies import STRATEGIES as _RAW_STRATEGIES, Signal
 import astra_assistant
+import astra_books
 import astra_commands
 import astra_manifest
 from astra_demotest import DemoTest
@@ -82,6 +83,7 @@ HELP = (
     "/protect [on|off] - stop-loss and take-profit resting on Bybit (off asks to confirm)\n"
     "/demotest [stop|target ETH|cleanup] - confirmed $20 execution test on Bybit demo\n"
     "/recovery - compare Bybit history with Astra's records (read-only on the exchange)\n"
+    "/books - read-only reconciliation with Bybit (changes nothing)\n"
     "/ml - machine learning scores and their track record (advice only)\n"
     "/exits - what other exit methods would do with open trades (changes nothing)\n"
     "/research [csv|on|off] - signal-only forward test, no orders\n"
@@ -580,7 +582,7 @@ class Bot:
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
-            "/backup": self.cmd_backup, "/backupcheck": self.cmd_backupcheck, "/fund": self.cmd_fund, "/testtrade": self.cmd_testtrade,
+            "/backup": self.cmd_backup, "/backupcheck": self.cmd_backupcheck, "/books": self.cmd_books, "/fund": self.cmd_fund, "/testtrade": self.cmd_testtrade,
             "/stop": self.cmd_stop, "/resume": self.cmd_resume,
         }
         fn = table.get(cmd)
@@ -1125,6 +1127,25 @@ class Bot:
             set_state(self.conn, "notified_maxdd", "0")
         self.backup_now("resumed")
         return "New orders allowed again." + note
+
+    def cmd_books(self, a):
+        client = getattr(self.broker, "client", None)
+        if client is None or not hasattr(client, "execution_history"):
+            return "/books needs Bybit demo mode."
+        copy = astra_manifest.snapshot(self.conn)                  # a read of committed data; nothing is written
+        live = self.conn.execute("PRAGMA database_list").fetchone()[2]
+
+        def work():
+            try:
+                summary, full = astra_books.run(client, copy, live, self.env, self.market.get_price)
+                self.say(summary)
+                self.api.send_document(self.s.owner_id, "astra-books-%s.txt" % time.strftime("%Y%m%d-%H%M", time.gmtime()),
+                                       full.encode(), "Read-only reconciliation")
+            except Exception:
+                log.error("books failed:\n%s", traceback.format_exc())
+                self.say("/books FAILED to run. Nothing was changed. It was logged.")
+        threading.Thread(target=work, daemon=True).start()
+        return "Reading Bybit and a copy of the records. This can take a few minutes."
 
     def cmd_backupcheck(self, a):
         if not self.backup.enabled:
