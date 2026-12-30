@@ -1,0 +1,1159 @@
+===== BEFORE: nine tests on the unchanged code =====
+test_score_is_called_uncalibrated_and_failure_is_disclosed (test_step6.R1Presentation.test_score_is_called_uncalibrated_and_failure_is_disclosed) ... FAIL
+test_in_sample_and_backfilled_predictions_do_not_count (test_step6.R2Eligibility.test_in_sample_and_backfilled_predictions_do_not_count) ... FAIL
+test_failure_alerts_once_then_recovery_once (test_step6.R3Monitoring.test_failure_alerts_once_then_recovery_once) ... FAIL
+test_stall_alerts_once (test_step6.R3Monitoring.test_stall_alerts_once) ... FAIL
+test_every_eligible_signal_is_scored_or_explained (test_step6.R4Ledger.test_every_eligible_signal_is_scored_or_explained) ... ERROR
+test_changed_corrupt_and_missing_models_are_refused_and_named (test_step6.R5Integrity.test_changed_corrupt_and_missing_models_are_refused_and_named) ... FAIL
+test_partial_sales_are_part_of_the_result (test_step6.R6WholePositions.test_partial_sales_are_part_of_the_result) ... FAIL
+test_a_late_signal_is_never_scored_as_forward (test_step6.R7Shadow.test_a_late_signal_is_never_scored_as_forward) ... ERROR
+test_new_recorded_signal_is_scored_before_its_outcome_and_followed (test_step6.R7Shadow.test_new_recorded_signal_is_scored_before_its_outcome_and_followed) ... ERROR
+sqlite3.OperationalError: no such table: ml_signal_log
+AttributeError: module 'astra_ml' has no attribute 'shadow_step'
+AttributeError: module 'astra_ml' has no attribute 'shadow_step'
+AssertionError: 'uncalibrated score' not found in '🤖 ML (advice only: it cannot place, block or size a trade)\n\ncandidates signals: model lr-f312cd37, trained on 2783 trades to 2026-12-25\nHistori
+AssertionError: True is not false
+AssertionError: 0 != 1
+AssertionError: 0 != 1
+AssertionError: 'candidates' unexpectedly found in {'live': {'features': ['1h_trend', '1h_adx', '1h_atr_pct', '1h_atr_rank', '1h_bb_width', '1h_momentum', '1h_volume', '1h_vs_sma50', '1h_vs_sma100', '
+AssertionError: 'would keep +1.00R (1)' not found in '🤖 ML (advice only: it cannot place, block or size a trade)\n\ncandidates signals: model lr-f312cd37, trained on 2783 trades to 2026-12-25\nHist
+Ran 9 tests in 0.459s
+FAILED (failures=6, errors=3)
+Late-reason test before its fix: AssertionError: 'no candle data' not found in 'too late to be prospective' (1 failed)
+
+===== AFTER: test_step6 and test_ml =====
+test_score_is_called_uncalibrated_and_failure_is_disclosed (test_step6.R1Presentation.test_score_is_called_uncalibrated_and_failure_is_disclosed) ... ok
+test_in_sample_and_backfilled_predictions_do_not_count (test_step6.R2Eligibility.test_in_sample_and_backfilled_predictions_do_not_count) ... ok
+test_failure_alerts_once_then_recovery_once (test_step6.R3Monitoring.test_failure_alerts_once_then_recovery_once) ... monitor signals failed
+ok
+test_stall_alerts_once (test_step6.R3Monitoring.test_stall_alerts_once) ... ok
+test_every_eligible_signal_is_scored_or_explained (test_step6.R4Ledger.test_every_eligible_signal_is_scored_or_explained) ... ok
+test_changed_corrupt_and_missing_models_are_refused_and_named (test_step6.R5Integrity.test_changed_corrupt_and_missing_models_are_refused_and_named) ... ok
+test_partial_sales_are_part_of_the_result (test_step6.R6WholePositions.test_partial_sales_are_part_of_the_result) ... ok
+test_a_real_scan_with_buys_off_yields_a_paper_evaluation_and_no_order (test_step6.R7FromTheBot.test_a_real_scan_with_buys_off_yields_a_paper_evaluation_and_no_order) ... ok
+test_a_late_signal_is_never_scored_as_forward (test_step6.R7Shadow.test_a_late_signal_is_never_scored_as_forward) ... ok
+test_new_recorded_signal_is_scored_before_its_outcome_and_followed (test_step6.R7Shadow.test_new_recorded_signal_is_scored_before_its_outcome_and_followed) ... ok
+test_the_first_reason_is_kept_when_a_signal_becomes_too_late (test_step6.R7Shadow.test_the_first_reason_is_kept_when_a_signal_becomes_too_late) ... ok
+test_scores_once_and_changes_nothing_else (test_ml.Advisory.test_scores_once_and_changes_nothing_else) ... ok
+test_trading_modules_never_read_predictions (test_ml.Advisory.test_trading_modules_never_read_predictions) ... ok
+test_logistic_arithmetic (test_ml.Features.test_logistic_arithmetic) ... ok
+test_missing_model_file_is_harmless (test_ml.Features.test_missing_model_file_is_harmless) ... ok
+test_missing_or_stale_data_gives_no_score (test_ml.Features.test_missing_or_stale_data_gives_no_score) ... ok
+test_nothing_after_the_signal_is_used (test_ml.Features.test_nothing_after_the_signal_is_used) ... ok
+test_shipped_models_match_the_features (test_ml.Features.test_shipped_models_match_the_features) ... ok
+Ran 18 tests in 2.548s
+OK
+
+===== FULL RUN full_1.21.0.txt =====
+test_failover_to_the_second_provider_then_to_raw_numbers (test_assistant.Answers.test_failover_to_the_second_provider_then_to_raw_numbers) ... ok
+test_history_is_limited_and_long_answers_are_cut (test_assistant.Answers.test_history_is_limited_and_long_answers_are_cut) ... ok
+test_hourly_limit_protects_the_free_tier (test_assistant.Answers.test_hourly_limit_protects_the_free_tier) ... ok
+test_instructions_inside_data_stay_inside_the_data_block (test_assistant.Answers.test_instructions_inside_data_stay_inside_the_data_block) ... ok
+test_prompt_contains_rules_and_data_but_never_the_key (test_assistant.Answers.test_prompt_contains_rules_and_data_but_never_the_key) ... ok
+test_without_a_model_the_numbers_are_returned_as_they_are (test_assistant.Answers.test_without_a_model_the_numbers_are_returned_as_they_are) ... ok
+test_diagnose_reports_success_failure_hints_and_models (test_assistant.Diagnostics.test_diagnose_reports_success_failure_hints_and_models) ... ok
+test_error_descriptions_are_readable_and_never_contain_the_key (test_assistant.Diagnostics.test_error_descriptions_are_readable_and_never_contain_the_key) ... ok
+test_every_request_carries_a_real_user_agent (test_assistant.Diagnostics.test_every_request_carries_a_real_user_agent) ... ok
+test_the_fallback_message_now_says_why (test_assistant.Diagnostics.test_the_fallback_message_now_says_why) ... ok
+test_adapters_build_the_right_requests_and_parse_replies (test_assistant.Providers.test_adapters_build_the_right_requests_and_parse_replies) ... ok
+test_env_parsing_defaults_and_a_second_provider (test_assistant.Providers.test_env_parsing_defaults_and_a_second_provider) ... ok
+test_gather_runs_only_known_read_only_tools_and_survives_failures (test_assistant.Routing.test_gather_runs_only_known_read_only_tools_and_survives_failures) ... ok
+test_questions_pick_the_right_reports (test_assistant.Routing.test_questions_pick_the_right_reports) ... ok
+test_all_accounting_commands_answer_in_demo_mode (test_astra.AccountingCommands.test_all_accounting_commands_answer_in_demo_mode) ... ok
+test_all_accounting_commands_answer_in_simulation (test_astra.AccountingCommands.test_all_accounting_commands_answer_in_simulation) ... ok
+test_fee_report_matches_the_trades (test_astra.AccountingCommands.test_fee_report_matches_the_trades) ... ok
+test_simulation_ledger_always_matches_the_simulated_cash (test_astra.AccountingCommands.test_simulation_ledger_always_matches_the_simulated_cash) ... ok
+test_a_full_trade_keeps_ledger_equal_to_the_exchange_wallet (test_astra.AccountingTests.test_a_full_trade_keeps_ledger_equal_to_the_exchange_wallet) ... ok
+test_an_astra_fill_missing_from_the_database_is_critical_until_recorded (test_astra.AccountingTests.test_an_astra_fill_missing_from_the_database_is_critical_until_recorded) ... ok
+test_opening_balance_comes_from_the_wallet (test_astra.AccountingTests.test_opening_balance_comes_from_the_wallet) ... ok
+test_outside_holdings_warn_and_accept_is_explicit_and_audited (test_astra.AccountingTests.test_outside_holdings_warn_and_accept_is_explicit_and_audited) ... ok
+test_reconciliation_runs_are_kept_for_the_audit_trail (test_astra.AccountingTests.test_reconciliation_runs_are_kept_for_the_audit_trail) ... ok
+test_recording_the_same_fills_twice_never_duplicates (test_astra.AccountingTests.test_recording_the_same_fills_twice_never_duplicates) ... ok
+test_testtrade_leaves_everything_reconciled (test_astra.AccountingTests.test_testtrade_leaves_everything_reconciled) ... ok
+test_connection_lost_then_restored (test_astra.AlertTests.test_connection_lost_then_restored) ... scan problem BTC/USDT: down
+test_daily_loss_limit_alert_sent_once (test_astra.AlertTests.test_daily_loss_limit_alert_sent_once) ... ok
+test_new_order_id_columns_exist_and_are_filled (test_astra.AlertTests.test_new_order_id_columns_exist_and_are_filled) ... ok
+test_stop_command_wording (test_astra.AlertTests.test_stop_command_wording) ... ok
+test_verify_failure_halts_and_bybit_outage_only_warns (test_astra.AlertTests.test_verify_failure_halts_and_bybit_outage_only_warns) ... ok
+test_backup_then_restore_on_fresh_disk (test_astra.BackupTests.test_backup_then_restore_on_fresh_disk) ... ok
+test_failed_backup_is_not_retried_every_minute (test_astra.BackupTests.test_failed_backup_is_not_retried_every_minute) ... backup failed: network down
+test_garbage_backup_is_refused (test_astra.BackupTests.test_garbage_backup_is_refused) ... ok
+test_no_backup_found_is_a_fresh_start (test_astra.BackupTests.test_no_backup_found_is_a_fresh_start) ... ok
+test_auto_opens_trade_and_backs_up (test_astra.BotTests.test_auto_opens_trade_and_backs_up) ... ok
+test_demo_mode_trade_and_fund (test_astra.BotTests.test_demo_mode_trade_and_fund) ... ok
+test_emergency_stop_blocks_new_trades (test_astra.BotTests.test_emergency_stop_blocks_new_trades) ... ok
+test_manual_mode_asks_then_approves (test_astra.BotTests.test_manual_mode_asks_then_approves) ... ok
+test_stranger_ignored (test_astra.BotTests.test_stranger_ignored) ... ok
+test_strategy_toggle_and_watchlist (test_astra.BotTests.test_strategy_toggle_and_watchlist) ... ok
+test_testtrade_is_disabled (test_astra.BotTests.test_testtrade_is_disabled) ... ok
+test_trade_closes_by_target_via_tick (test_astra.BotTests.test_trade_closes_by_target_via_tick) ... ok
+test_unconfirmed_fill_halts_trading (test_astra.BotTests.test_unconfirmed_fill_halts_trading) ... ok
+test_an_exchange_balance_refusal_does_not_flood_the_chat (test_astra.CashAwareSizing.test_an_exchange_balance_refusal_does_not_flood_the_chat) ... ok
+test_enough_cash_changes_nothing (test_astra.CashAwareSizing.test_enough_cash_changes_nothing) ... ok
+test_exposure_cap_leaves_cash_free (test_astra.CashAwareSizing.test_exposure_cap_leaves_cash_free) ... ok
+test_low_free_usdt_skips_quietly_and_never_sends_an_order (test_astra.CashAwareSizing.test_low_free_usdt_skips_quietly_and_never_sends_an_order) ... ok
+test_partial_cash_places_a_smaller_order_that_fits (test_astra.CashAwareSizing.test_partial_cash_places_a_smaller_order_that_fits) ... ok
+test_partial_cash_scales_the_trade_down (test_astra.CashAwareSizing.test_partial_cash_scales_the_trade_down) ... ok
+test_too_little_cash_skips_instead_of_a_tiny_trade (test_astra.CashAwareSizing.test_too_little_cash_skips_instead_of_a_tiny_trade) ... ok
+test_account_separates_real_holdings_from_dust (test_astra.ClarityAndFeeAware.test_account_separates_real_holdings_from_dust) ... ok
+test_baseline_can_be_shown_corrected_and_is_audited (test_astra.ClarityAndFeeAware.test_baseline_can_be_shown_corrected_and_is_audited) ... ok
+test_exposure_cap_can_be_the_limit (test_astra.ClarityAndFeeAware.test_exposure_cap_can_be_the_limit) ... ok
+test_fee_aware_size_makes_the_loss_at_the_stop_match_the_risk_budget (test_astra.ClarityAndFeeAware.test_fee_aware_size_makes_the_loss_at_the_stop_match_the_risk_budget) ... ok
+test_tradable_now_is_free_cash_or_the_exposure_room (test_astra.ClarityAndFeeAware.test_tradable_now_is_free_cash_or_the_exposure_room) ... ok
+test_defaults_load (test_astra.ConfigAndSafety.test_defaults_load) ... ok
+test_env_overrides (test_astra.ConfigAndSafety.test_env_overrides) ... ok
+test_live_trading_is_refused (test_astra.ConfigAndSafety.test_live_trading_is_refused) ... ok
+test_auto_and_stop_buttons (test_astra.DashboardTests.test_auto_and_stop_buttons) ... ok
+test_button_edits_the_same_message_with_navigation (test_astra.DashboardTests.test_button_edits_the_same_message_with_navigation) ... ok
+test_chart_command_sends_a_photo (test_astra.DashboardTests.test_chart_command_sends_a_photo) ... ok
+test_charts_are_real_png_images (test_astra.DashboardTests.test_charts_are_real_png_images) ... ok
+test_export_contains_every_dataset_and_a_readme (test_astra.DashboardTests.test_export_contains_every_dataset_and_a_readme) ... ok
+test_information_commands_all_answer (test_astra.DashboardTests.test_information_commands_all_answer) ... ok
+test_menu_shows_buttons_and_state (test_astra.DashboardTests.test_menu_shows_buttons_and_state) ... ok
+test_stranger_cannot_press_buttons (test_astra.DashboardTests.test_stranger_cannot_press_buttons) ... ok
+test_features_and_regime (test_astra.DecisionData.test_features_and_regime) ... ok
+test_model_version_is_recorded (test_astra.DecisionData.test_model_version_is_recorded) ... ok
+test_orders_and_risk_events_are_recorded (test_astra.DecisionData.test_orders_and_risk_events_are_recorded) ... ok
+test_outcomes_are_resolved_from_later_closed_candles_only (test_astra.DecisionData.test_outcomes_are_resolved_from_later_closed_candles_only) ... ok
+test_scan_records_features_and_links_every_signal (test_astra.DecisionData.test_scan_records_features_and_links_every_signal) ... ok
+test_snapshots_record_portfolio_state (test_astra.DecisionData.test_snapshots_record_portfolio_state) ... ok
+test_triple_barrier_labels (test_astra.DecisionData.test_triple_barrier_labels) ... ok
+test_v1_1_database_gets_decision_link_column (test_astra.DecisionData.test_v1_1_database_gets_decision_link_column) ... ok
+test_below_minimum_size_is_a_skip (test_astra.DemoBrokerTests.test_below_minimum_size_is_a_skip) ... ok
+test_demo_trades_are_invisible_to_sim_broker (test_astra.DemoBrokerTests.test_demo_trades_are_invisible_to_sim_broker) ... ok
+test_exchange_refusal_is_a_skip (test_astra.DemoBrokerTests.test_exchange_refusal_is_a_skip) ... ok
+test_open_and_close_round_trip (test_astra.DemoBrokerTests.test_open_and_close_round_trip) ... ok
+test_rounding_helpers (test_astra.DemoBrokerTests.test_rounding_helpers) ... ok
+test_unconfirmed_fill_raises (test_astra.DemoBrokerTests.test_unconfirmed_fill_raises) ... ok
+test_zero_starting_equity_is_replaced_by_first_funded_balance (test_astra.DemoBrokerTests.test_zero_starting_equity_is_replaced_by_first_funded_balance) ... ok
+test_a_few_billionths_of_a_coin_is_ignored_but_real_amounts_are_not (test_astra.DustIsNotADifference.test_a_few_billionths_of_a_coin_is_ignored_but_real_amounts_are_not) ... ok
+test_reconcile_account_and_accept_stay_quiet_about_dust (test_astra.DustIsNotADifference.test_reconcile_account_and_accept_stay_quiet_about_dust) ... ok
+test_fund_after_baseline_is_not_counted_as_profit (test_astra.EquityAndStats.test_fund_after_baseline_is_not_counted_as_profit) ... ok
+test_status_breaks_down_pnl (test_astra.EquityAndStats.test_status_breaks_down_pnl) ... ok
+test_strategy_statistics (test_astra.EquityAndStats.test_strategy_statistics) ... ok
+test_every_dollar_of_change_is_attributed (test_astra.EquityExplanation.test_every_dollar_of_change_is_attributed) ... ok
+test_open_fees_and_realised_pnl_are_not_double_counted (test_astra.EquityExplanation.test_open_fees_and_realised_pnl_are_not_double_counted) ... ok
+test_broker_places_no_order_when_unverified (test_astra.GuardTests.test_broker_places_no_order_when_unverified) ... ok
+test_changed_account_is_refused_until_confirmed (test_astra.GuardTests.test_changed_account_is_refused_until_confirmed) ... ok
+test_good_demo_key_passes_and_pins_account (test_astra.GuardTests.test_good_demo_key_passes_and_pins_account) ... ok
+test_unreachable_blocks_opening_but_not_closing (test_astra.GuardTests.test_unreachable_blocks_opening_but_not_closing) ... ok
+test_unsafe_keys_are_refused (test_astra.GuardTests.test_unsafe_keys_are_refused) ... ok
+test_every_pass_of_the_main_loop_sends_a_heartbeat (test_astra.HealthWatchdog.test_every_pass_of_the_main_loop_sends_a_heartbeat) ... ok
+test_health_fails_when_the_main_loop_goes_silent_and_recovers (test_astra.HealthWatchdog.test_health_fails_when_the_main_loop_goes_silent_and_recovers) ... ok
+test_history_marks_astra_fills_recorded_and_unrecorded_and_manual (test_astra.HistoryCommand.test_history_marks_astra_fills_recorded_and_unrecorded_and_manual) ... ok
+test_history_usage_empty_and_simulation (test_astra.HistoryCommand.test_history_usage_empty_and_simulation) ... ok
+test_ema_rsi_atr_basics (test_astra.Indicators.test_ema_rsi_atr_basics) ... ok
+test_insights_flag_only_well_supported_patterns_and_warn_about_chance (test_astra.InsightsTests.test_insights_flag_only_well_supported_patterns_and_warn_about_chance) ... ok
+test_overlapping_hourly_decisions_are_not_counted_as_independent (test_astra.InsightsTests.test_overlapping_hourly_decisions_are_not_counted_as_independent) ... ok
+test_reason_numbers_are_normalised (test_astra.InsightsTests.test_reason_numbers_are_normalised) ... ok
+test_rejection_verdicts_need_enough_data (test_astra.InsightsTests.test_rejection_verdicts_need_enough_data) ... ok
+test_strategy_stats_include_expectancy_and_confidence (test_astra.InsightsTests.test_strategy_stats_include_expectancy_and_confidence) ... ok
+test_wilson_interval (test_astra.InsightsTests.test_wilson_interval) ... ok
+test_buy_and_sell_balance_with_fees_in_either_coin (test_astra.LedgerTests.test_buy_and_sell_balance_with_fees_in_either_coin) ... ok
+test_database_refuses_to_edit_or_delete_ledger_rows (test_astra.LedgerTests.test_database_refuses_to_edit_or_delete_ledger_rows) ... ok
+test_recent_transactions_newest_first (test_astra.LedgerTests.test_recent_transactions_newest_first) ... ok
+test_unbalanced_transaction_is_refused_and_writes_nothing (test_astra.LedgerTests.test_unbalanced_transaction_is_refused_and_writes_nothing) ... ok
+test_unexplained_ignores_rounding_but_sees_real_differences (test_astra.LedgerTests.test_unexplained_ignores_rounding_but_sees_real_differences) ... ok
+test_all_sources_down_raises (test_astra.MarketFallback.test_all_sources_down_raises) ... ok
+test_falls_back_to_binance (test_astra.MarketFallback.test_falls_back_to_binance) ... ok
+test_a_win_breaks_the_streak (test_astra.NewRiskControls.test_a_win_breaks_the_streak) ... ok
+test_consecutive_loss_pause_and_expiry (test_astra.NewRiskControls.test_consecutive_loss_pause_and_expiry) ... ok
+test_max_drawdown_triggers_emergency_stop_until_resumed (test_astra.NewRiskControls.test_max_drawdown_triggers_emergency_stop_until_resumed) ... ok
+test_old_losses_do_not_count_for_the_week (test_astra.NewRiskControls.test_old_losses_do_not_count_for_the_week) ... ok
+test_weekly_loss_limit (test_astra.NewRiskControls.test_weekly_loss_limit) ... ok
+test_astra_orders_from_before_the_upgrade_are_ignored (test_astra.ReconcileTests.test_astra_orders_from_before_the_upgrade_are_ignored) ... ok
+test_bot_halts_on_critical_mismatch_and_reports_clean_later (test_astra.ReconcileTests.test_bot_halts_on_critical_mismatch_and_reports_clean_later) ... ok
+test_clean_when_database_matches_exchange (test_astra.ReconcileTests.test_clean_when_database_matches_exchange) ... ok
+test_manual_orders_not_made_by_astra_are_ignored (test_astra.ReconcileTests.test_manual_orders_not_made_by_astra_are_ignored) ... ok
+test_missing_holdings_is_critical (test_astra.ReconcileTests.test_missing_holdings_is_critical) ... ok
+test_open_order_is_a_warning (test_astra.ReconcileTests.test_open_order_is_a_warning) ... ok
+test_price_through_stop_is_critical (test_astra.ReconcileTests.test_price_through_stop_is_critical) ... ok
+test_unknown_astra_order_is_critical (test_astra.ReconcileTests.test_unknown_astra_order_is_critical) ... ok
+test_untracked_holdings_is_a_warning (test_astra.ReconcileTests.test_untracked_holdings_is_a_warning) ... ok
+test_a_neighbouring_trade_cannot_hide_an_unrecorded_buy (test_astra.RecoveryAndAdoption.test_a_neighbouring_trade_cannot_hide_an_unrecorded_buy) ... ok
+test_adopt_previews_then_takes_over_an_unrecorded_astra_buy (test_astra.RecoveryAndAdoption.test_adopt_previews_then_takes_over_an_unrecorded_astra_buy) ... ok
+test_adopt_refuses_when_the_wallet_is_not_explained_by_astra_buys (test_astra.RecoveryAndAdoption.test_adopt_refuses_when_the_wallet_is_not_explained_by_astra_buys) ... ok
+test_fill_confirmation_falls_back_to_the_order_summary (test_astra.RecoveryAndAdoption.test_fill_confirmation_falls_back_to_the_order_summary) ... ok
+test_unconfirmed_buy_is_recovered_automatically_and_trading_resumes (test_astra.RecoveryAndAdoption.test_unconfirmed_buy_is_recovered_automatically_and_trading_resumes) ... ok
+test_unconfirmed_sell_is_finished_later_and_not_sold_twice (test_astra.RecoveryAndAdoption.test_unconfirmed_sell_is_finished_later_and_not_sold_twice) ... ok
+test_changing_amounts_do_not_repeat_the_same_alert (test_astra.RegressionFromLiveRun.test_changing_amounts_do_not_repeat_the_same_alert) ... ok
+test_testtrade_orders_do_not_trigger_a_reconcile_mismatch (test_astra.RegressionFromLiveRun.test_testtrade_orders_do_not_trigger_a_reconcile_mismatch) ... ok
+test_daily_loss_limit_blocks (test_astra.RiskAndSim.test_daily_loss_limit_blocks) ... ok
+test_position_size_cap_and_bad_stop (test_astra.RiskAndSim.test_position_size_cap_and_bad_stop) ... ok
+test_position_size_risks_half_percent (test_astra.RiskAndSim.test_position_size_risks_half_percent) ... ok
+test_sim_trade_lifecycle_and_limits (test_astra.RiskAndSim.test_sim_trade_lifecycle_and_limits) ... ok
+test_stop_wins_when_both_touched (test_astra.RiskAndSim.test_stop_wins_when_both_touched) ... ok
+test_combined_open_risk_cap (test_astra.RiskV11.test_combined_open_risk_cap) ... ok
+test_config_limits_and_leverage_guard (test_astra.RiskV11.test_config_limits_and_leverage_guard) ... ok
+test_risk_command (test_astra.RiskV11.test_risk_command) ... ok
+test_breakout_fires (test_astra.Strategies.test_breakout_fires) ... ok
+test_no_crash_on_random_data (test_astra.Strategies.test_no_crash_on_random_data) ... ok
+test_oversold_bounce_fires (test_astra.Strategies.test_oversold_bounce_fires) ... ok
+test_pullback_fires (test_astra.Strategies.test_pullback_fires) ... ok
+test_short_history_rejected (test_astra.Strategies.test_short_history_rejected) ... ok
+test_daily_audit_is_sent_once_per_day (test_astra.UniverseAndGates.test_daily_audit_is_sent_once_per_day) ... ok
+test_every_order_decision_leaves_a_receipt (test_astra.UniverseAndGates.test_every_order_decision_leaves_a_receipt) ... ok
+test_execution_report_incidents_and_screen_commands (test_astra.UniverseAndGates.test_execution_report_incidents_and_screen_commands) ... ok
+test_export_includes_receipts (test_astra.UniverseAndGates.test_export_includes_receipts) ... ok
+test_fresh_market_data_passes_the_gate (test_astra.UniverseAndGates.test_fresh_market_data_passes_the_gate) ... ok
+test_order_book_walk_gives_average_price_and_slippage (test_astra.UniverseAndGates.test_order_book_walk_gives_average_price_and_slippage) ... ok
+test_orders_need_bybit_data_not_a_fallback_exchange (test_astra.UniverseAndGates.test_orders_need_bybit_data_not_a_fallback_exchange) ... ok
+test_screen_keeps_only_liquid_tight_tradable_usdt_markets (test_astra.UniverseAndGates.test_screen_keeps_only_liquid_tight_tradable_usdt_markets) ... ok
+test_shadow_coin_is_recorded_but_never_traded (test_astra.UniverseAndGates.test_shadow_coin_is_recorded_but_never_traded) ... ok
+test_shadow_commands_validate_against_bybit (test_astra.UniverseAndGates.test_shadow_commands_validate_against_bybit) ... ok
+test_stale_market_data_is_refused_and_reported_once (test_astra.UniverseAndGates.test_stale_market_data_is_refused_and_reported_once) ... ok
+test_old_config_without_new_risk_fields_still_loads (test_astra.UpgradeCompatibility.test_old_config_without_new_risk_fields_still_loads) ... /tmp/r/test_astra.py:630: ResourceWarning: unclosed file <_io.TextIOWrapper name='config.yaml' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_astra.py:633: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmphy85vnq_/old.yaml' mode='w' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_v1_0_database_is_migrated_in_place (test_astra.UpgradeCompatibility.test_v1_0_database_is_migrated_in_place) ... ok
+test_backupcheck_passes_and_leaves_the_live_database_alone (test_backup_restore.Acceptance.test_backupcheck_passes_and_leaves_the_live_database_alone) ... ok
+test_committed_data_still_in_the_wal_file_is_included (test_backup_restore.Acceptance.test_committed_data_still_in_the_wal_file_is_included) ... ok
+test_damaged_or_missing_history_part_is_reported_and_leaves_no_partial_file (test_backup_restore.Acceptance.test_damaged_or_missing_history_part_is_reported_and_leaves_no_partial_file) ... ok
+test_failed_history_upload_keeps_records_backup_and_says_so (test_backup_restore.Acceptance.test_failed_history_upload_keeps_records_backup_and_says_so) ... ok
+test_history_parts_upload_only_when_changed (test_backup_restore.Acceptance.test_history_parts_upload_only_when_changed) ... ok
+test_older_version_backup_still_restores_but_is_not_called_verified (test_backup_restore.Acceptance.test_older_version_backup_still_restores_but_is_not_called_verified) ... ok
+test_one_earlier_copy_is_kept (test_backup_restore.Acceptance.test_one_earlier_copy_is_kept) ... ok
+test_round_trip_plain_and_compressed_is_verified_and_usable (test_backup_restore.Acceptance.test_round_trip_plain_and_compressed_is_verified_and_usable) ... ok
+test_truncated_garbage_and_changed_schema_start_stopped (test_backup_restore.Acceptance.test_truncated_garbage_and_changed_schema_start_stopped) ... ok
+test_backup_too_big_to_restore_does_not_replace_the_good_one (test_backup_restore.Defects.test_backup_too_big_to_restore_does_not_replace_the_good_one) ... the backup is too large to restore; the previous pinned copy was kept
+test_history_survives_a_wiped_disk (test_backup_restore.Defects.test_history_survives_a_wiped_disk) ... ok
+test_leftover_wal_file_does_not_spoil_a_restore (test_backup_restore.Defects.test_leftover_wal_file_does_not_spoil_a_restore) ... ok
+test_missing_rows_are_refused (test_backup_restore.Defects.test_missing_rows_are_refused) ... ok
+test_missing_table_is_refused (test_backup_restore.Defects.test_missing_table_is_refused) ... ok
+test_uncommitted_writes_are_not_in_the_snapshot (test_backup_restore.Defects.test_uncommitted_writes_are_not_in_the_snapshot) ... ok
+test_documented_exchange_contract_is_met (test_botler.Extension.test_documented_exchange_contract_is_met) ... ok
+test_answers_change_nothing (test_botler.Knowledge.test_answers_change_nothing) ... ok
+test_code_is_not_sent_to_the_ai_unless_allowed (test_botler.Knowledge.test_code_is_not_sent_to_the_ai_unless_allowed) ... ok
+test_finds_code_with_its_location (test_botler.Knowledge.test_finds_code_with_its_location) ... ok
+test_finds_research_findings (test_botler.Knowledge.test_finds_research_findings) ... ok
+test_secrets_are_hidden (test_botler.Knowledge.test_secrets_are_hidden) ... ok
+test_settings_show_limits_but_no_ids (test_botler.Knowledge.test_settings_show_limits_but_no_ids) ... ok
+test_every_button_does_something (test_bybit_stops.Buttons.test_every_button_does_something) ... ok
+test_keyboard_stays_open (test_bybit_stops.Buttons.test_keyboard_stays_open) ... ok
+test_stop_is_immediate_but_resume_asks (test_bybit_stops.Buttons.test_stop_is_immediate_but_resume_asks) ... ok
+test_backup_sell_only_after_bybit_fails_to_act (test_bybit_stops.OnExchange.test_backup_sell_only_after_bybit_fails_to_act) ... ok
+test_both_orders_are_placed_once (test_bybit_stops.OnExchange.test_both_orders_are_placed_once) ... ok
+test_exchange_stop_is_recorded_once_and_the_target_is_cancelled (test_bybit_stops.OnExchange.test_exchange_stop_is_recorded_once_and_the_target_is_cancelled) ... ok
+test_lost_reply_does_not_create_duplicates (test_bybit_stops.OnExchange.test_lost_reply_does_not_create_duplicates) ... ok
+test_manual_close_cancels_bybit_orders_first (test_bybit_stops.OnExchange.test_manual_close_cancels_bybit_orders_first) ... ok
+test_never_sells_twice_when_bybit_already_triggered (test_bybit_stops.OnExchange.test_never_sells_twice_when_bybit_already_triggered) ... ok
+test_partial_fill_reprotects_the_remainder (test_bybit_stops.OnExchange.test_partial_fill_reprotects_the_remainder) ... ok
+test_reconcile_accepts_the_resting_orders (test_bybit_stops.OnExchange.test_reconcile_accepts_the_resting_orders) ... ok
+test_refusal_warns_and_leaves_the_software_stop_working (test_bybit_stops.OnExchange.test_refusal_warns_and_leaves_the_software_stop_working) ... ok
+test_switch_off_and_report (test_bybit_stops.OnExchange.test_switch_off_and_report) ... ok
+test_unknown_leftover_orders_are_cancelled (test_bybit_stops.OnExchange.test_unknown_leftover_orders_are_cancelled) ... ok
+test_resume_and_close_do_nothing_until_confirmed (test_commands.Confirmation.test_resume_and_close_do_nothing_until_confirmed) ... ok
+test_stale_buy_approval_is_refused (test_commands.Confirmation.test_stale_buy_approval_is_refused) ... ok
+test_protection_and_exits_continue_while_stopped_and_after_refusals (test_commands.ControlsStillWork.test_protection_and_exits_continue_while_stopped_and_after_refusals) ... ok
+test_stop_loss_still_closes_and_protect_still_reports (test_commands.ControlsStillWork.test_stop_loss_still_closes_and_protect_still_reports) ... ok
+test_one_confirm_button_works_once (test_commands.Duplicates.test_one_confirm_button_works_once) ... ok
+test_same_message_delivered_twice_runs_once (test_commands.Duplicates.test_same_message_delivered_twice_runs_once) ... ok
+test_only_the_owner_and_only_an_unambiguous_command (test_commands.Emergency.test_only_the_owner_and_only_an_unambiguous_command) ... ok
+test_stop_and_kill_run_at_any_age_and_across_a_restart (test_commands.Emergency.test_stop_and_kill_run_at_any_age_and_across_a_restart) ... ok
+test_stop_works_even_if_the_command_record_cannot_be_written (test_commands.Emergency.test_stop_works_even_if_the_command_record_cannot_be_written) ... could not record the handled STOP
+test_the_same_stop_delivered_again_does_not_undo_a_resume (test_commands.Emergency.test_the_same_stop_delivered_again_does_not_undo_a_resume) ... ok
+test_queued_and_replayed_commands_do_not_run_after_a_restart (test_commands.Restart.test_queued_and_replayed_commands_do_not_run_after_a_restart) ... ok
+test_the_record_survives_on_disk_and_also_protects_without_it (test_commands.Restart.test_the_record_survives_on_disk_and_also_protects_without_it) ... ok
+test_fresh_command_runs (test_commands.Stale.test_fresh_command_runs) ... ok
+test_old_buttons_are_refused (test_commands.Stale.test_old_buttons_are_refused) ... ok
+test_old_trading_commands_change_nothing (test_commands.Stale.test_old_trading_commands_change_nothing) ... ok
+test_read_only_commands_and_buttons_never_expire (test_commands.Stale.test_read_only_commands_and_buttons_never_expire) ... ok
+test_places_no_order_by_any_spelling (test_commands.TestTradeDisabled.test_places_no_order_by_any_spelling) ... ok
+test_asking_sends_nothing (test_demotest.Confirmation.test_asking_sends_nothing) ... ok
+test_refusals (test_demotest.Confirmation.test_refusals) ... ok
+test_stale_expired_restarted_or_stopped_never_buys (test_demotest.Confirmation.test_stale_expired_restarted_or_stopped_never_buys) ... ok
+test_tap_once_buys_once_under_the_cap_with_one_resting_order (test_demotest.Confirmation.test_tap_once_buys_once_under_the_cap_with_one_resting_order) ... ok
+test_cleanup_needs_its_own_tap_and_waits_for_confirmed_cancel (test_demotest.Failures.test_cleanup_needs_its_own_tap_and_waits_for_confirmed_cancel) ... ok
+test_daily_and_single_session_limits (test_demotest.Failures.test_daily_and_single_session_limits) ... ok
+test_fill_while_the_bot_was_down_is_recorded_once (test_demotest.Failures.test_fill_while_the_bot_was_down_is_recorded_once) ... ok
+test_lost_buy_reply_is_looked_up_never_resent (test_demotest.Failures.test_lost_buy_reply_is_looked_up_never_resent) ... ok
+test_lost_database_is_noticed_and_nothing_is_sold_or_bought (test_demotest.Failures.test_lost_database_is_noticed_and_nothing_is_sold_or_bought) ... ok
+test_rejected_order_is_not_called_protected (test_demotest.Failures.test_rejected_order_is_not_called_protected) ... ok
+test_full_fill_passes_and_earlier_coins_are_untouched (test_demotest.Isolation.test_full_fill_passes_and_earlier_coins_are_untouched) ... ok
+test_ordinary_protection_and_exits_leave_the_test_alone (test_demotest.Isolation.test_ordinary_protection_and_exits_leave_the_test_alone) ... ok
+test_partial_fill_is_reprotected_once (test_demotest.Isolation.test_partial_fill_is_reprotected_once) ... ok
+test_reconcile_during_and_after_a_test_does_not_halt (test_demotest.Reconciliation.test_reconcile_during_and_after_a_test_does_not_halt) ... ok
+test_delayed_cancellation_is_not_treated_as_done (test_dual_orders.BothDirections.test_delayed_cancellation_is_not_treated_as_done) ... ok
+test_full_fill_cancels_the_other (test_dual_orders.BothDirections.test_full_fill_cancels_the_other) ... ok
+test_leftover_that_sells_before_cancel_takes_effect_is_reported_loudly (test_dual_orders.BothDirections.test_leftover_that_sells_before_cancel_takes_effect_is_reported_loudly) ... ok
+test_partial_fill_replaces_both_for_the_remainder (test_dual_orders.BothDirections.test_partial_fill_replaces_both_for_the_remainder) ... ok
+test_partial_fill_with_delayed_cancel_adds_no_order_until_confirmed (test_dual_orders.BothDirections.test_partial_fill_with_delayed_cancel_adds_no_order_until_confirmed) ... ok
+test_asking_removes_nothing_and_warns_with_the_count (test_dual_orders.ProtectOff.test_asking_removes_nothing_and_warns_with_the_count) ... ok
+test_changed_position_count_needs_a_new_warning (test_dual_orders.ProtectOff.test_changed_position_count_needs_a_new_warning) ... ok
+test_fresh_confirmation_removes_and_works_only_once (test_dual_orders.ProtectOff.test_fresh_confirmation_removes_and_works_only_once) ... ok
+test_restart_cancels_a_waiting_confirmation (test_dual_orders.ProtectOff.test_restart_cancels_a_waiting_confirmation) ... ok
+test_slow_cancellation_is_reported_as_unconfirmed (test_dual_orders.ProtectOff.test_slow_cancellation_is_reported_as_unconfirmed) ... ok
+test_stale_command_and_expired_button_change_nothing (test_dual_orders.ProtectOff.test_stale_command_and_expired_button_change_nothing) ... ok
+test_fill_while_offline_is_recorded_once_and_the_other_cancelled (test_dual_orders.RestartRecovery.test_fill_while_offline_is_recorded_once_and_the_other_cancelled) ... ok
+test_unconfirmed_cancel_is_finished_after_restart (test_dual_orders.RestartRecovery.test_unconfirmed_cancel_is_finished_after_restart) ... ok
+test_auto_and_status_say_off (test_entries_off.EntriesOff.test_auto_and_status_say_off) ... ok
+test_broker_refuses_every_strategy (test_entries_off.EntriesOff.test_broker_refuses_every_strategy) ... ok
+test_existing_position_stays_managed (test_entries_off.EntriesOff.test_existing_position_stays_managed) ... ok
+test_no_prompt_and_no_order_from_scanning_in_either_mode (test_entries_off.EntriesOff.test_no_prompt_and_no_order_from_scanning_in_either_mode) ... ok
+test_off_as_shipped (test_entries_off.EntriesOff.test_off_as_shipped) ... ok
+test_old_prompt_cannot_be_approved (test_entries_off.EntriesOff.test_old_prompt_cannot_be_approved) ... ok
+test_crash_after_sending_is_recovered_once (test_execution.Intents.test_crash_after_sending_is_recovered_once) ... ok
+test_no_second_order_while_one_is_unresolved (test_execution.Intents.test_no_second_order_while_one_is_unresolved) ... ok
+test_old_pending_list_is_imported (test_execution.Intents.test_old_pending_list_is_imported) ... ok
+test_refused_order_is_closed_off (test_execution.Intents.test_refused_order_is_closed_off) ... ok
+test_settling_an_order_does_not_lift_a_manual_stop (test_execution.Intents.test_settling_an_order_does_not_lift_a_manual_stop) ... ok
+test_timeout_is_not_treated_as_not_placed_until_repeatedly_absent (test_execution.Intents.test_timeout_is_not_treated_as_not_placed_until_repeatedly_absent) ... ok
+test_written_before_the_order_is_sent (test_execution.Intents.test_written_before_the_order_is_sent) ... ok
+test_good_book_buys_and_exits_ignore_the_book (test_execution.Liquidity.test_good_book_buys_and_exits_ignore_the_book) ... ok
+test_wide_spread_thin_book_and_slippage_skip_the_entry (test_execution.Liquidity.test_wide_spread_thin_book_and_slippage_skip_the_entry) ... ok
+test_no_method_or_command_is_defined_twice (test_exits.Commands.test_no_method_or_command_is_defined_twice) ... /tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_assistant.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_features.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_universe.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='check_lab.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_step6.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_recovery_pages.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_entries_off.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_ledger.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_botler.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='main.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_regime.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_research.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_leverage.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='leverage_study.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_step3_defects.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_exits.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_integration.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_market.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_adopt.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_robust.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='holdout.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_insights.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_recovery.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_eval.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_accounting.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_assistant.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='check_monitor.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_commands.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_manifest.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_train.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_execution.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_data.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_exchange.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_stats.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_backup.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='exit_study.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_grid.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_guard.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_safety.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_health.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_commands.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_protection.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='lab.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_regime.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_strategies.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_knowledge.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_demotest.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_research.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_ui.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_intents.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_bybit_stops.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_export.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_reconcile.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_astra.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_brokers.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_recovery.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_protect.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_gate.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_indicators.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_config.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_demotest.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_monitor.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_backup_restore.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_dual_orders.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_research.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_charts.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='regime_study.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_tg.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_checks.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='sim_perp.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_ml.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_ml.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_risk.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_portfolio.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_exits.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_portfolio.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_backtest.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='sim_margin.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_wide.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_bot.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_history.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_db.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_original_regime_command_is_untouched (test_exits.Commands.test_original_regime_command_is_untouched) ... ok
+test_break_even_turns_a_full_loss_into_about_nothing (test_exits.Methods.test_break_even_turns_a_full_loss_into_about_nothing) ... ok
+test_later_bars_do_not_change_a_finished_exit (test_exits.Methods.test_later_bars_do_not_change_a_finished_exit) ... ok
+test_partial_books_half_at_one_r (test_exits.Methods.test_partial_books_half_at_one_r) ... ok
+test_reversal_and_time_exits_act_at_the_next_open (test_exits.Methods.test_reversal_and_time_exits_act_at_the_next_open) ... ok
+test_stop_comes_before_target_in_one_bar (test_exits.Methods.test_stop_comes_before_target_in_one_bar) ... ok
+test_trail_removes_the_target_and_never_lowers_the_stop (test_exits.Methods.test_trail_removes_the_target_and_never_lowers_the_stop) ... ok
+test_records_without_touching_the_position (test_exits.Shadow.test_records_without_touching_the_position) ... ok
+test_every_command_in_help_answers_in_demo_and_simulation (test_integration.EveryCommand.test_every_command_in_help_answers_in_demo_and_simulation) ... ok
+test_only_changes_and_the_newest_are_kept (test_integration.RecordGrowth.test_only_changes_and_the_newest_are_kept) ... ok
+test_backup_and_restore_plain_and_compressed (test_integration.Recovery.test_backup_and_restore_plain_and_compressed) ... ok
+test_damaged_compressed_backup_starts_stopped (test_integration.Recovery.test_damaged_compressed_backup_starts_stopped) ... ok
+test_old_database_keeps_its_trades_and_gains_new_tables (test_integration.Upgrade.test_old_database_keeps_its_trades_and_gains_new_tables) ... ok
+test_bot_never_imports_the_simulators_and_they_reach_nothing (test_leverage.Isolation.test_bot_never_imports_the_simulators_and_they_reach_nothing) ... ok
+test_forced_sale_before_the_money_is_gone (test_leverage.Margin.test_forced_sale_before_the_money_is_gone) ... ok
+test_interest_is_charged_on_borrowed_money_only (test_leverage.Margin.test_interest_is_charged_on_borrowed_money_only) ... ok
+test_leverage_multiplies_gains_and_losses (test_leverage.Margin.test_leverage_multiplies_gains_and_losses) ... ok
+test_funding_is_paid_each_full_eight_hours (test_leverage.Perp.test_funding_is_paid_each_full_eight_hours) ... ok
+test_liquidation_loses_the_whole_margin (test_leverage.Perp.test_liquidation_loses_the_whole_margin) ... ok
+test_scores_once_and_changes_nothing_else (test_ml.Advisory.test_scores_once_and_changes_nothing_else) ... ok
+test_trading_modules_never_read_predictions (test_ml.Advisory.test_trading_modules_never_read_predictions) ... ok
+test_logistic_arithmetic (test_ml.Features.test_logistic_arithmetic) ... ok
+test_missing_model_file_is_harmless (test_ml.Features.test_missing_model_file_is_harmless) ... ok
+test_missing_or_stale_data_gives_no_score (test_ml.Features.test_missing_or_stale_data_gives_no_score) ... ok
+test_nothing_after_the_signal_is_used (test_ml.Features.test_nothing_after_the_signal_is_used) ... ok
+test_shipped_models_match_the_features (test_ml.Features.test_shipped_models_match_the_features) ... ok
+test_correlation_limit_is_off_by_default (test_portfolio.Limits.test_correlation_limit_is_off_by_default) ... ok
+test_drawdown_stop_ends_entries (test_portfolio.Limits.test_drawdown_stop_ends_entries) ... ok
+test_exposure_is_capped (test_portfolio.Limits.test_exposure_is_capped) ... ok
+test_loss_pause_applies (test_portfolio.Limits.test_loss_pause_applies) ... ok
+test_max_open_trades_and_cash (test_portfolio.Limits.test_max_open_trades_and_cash) ... ok
+test_risk_per_trade_is_what_is_lost_at_the_stop (test_portfolio.Limits.test_risk_per_trade_is_what_is_lost_at_the_stop) ... ok
+test_shared_limit_function (test_portfolio.Limits.test_shared_limit_function) ... ok
+test_report_and_csv (test_portfolio.PortfolioCommand.test_report_and_csv) ... ok
+test_signals_never_see_the_entry_bar (test_portfolio.Signals.test_signals_never_see_the_entry_bar) ... ok
+test_returns_to_bybit (test_protection.Fallback.test_returns_to_bybit) ... ok
+test_lagging_fill_list_uses_the_finished_order_total (test_protection.PartialSells.test_lagging_fill_list_uses_the_finished_order_total) ... ok
+test_late_confirmation_is_booked_once (test_protection.PartialSells.test_late_confirmation_is_booked_once) ... ok
+test_remainder_stays_open (test_protection.PartialSells.test_remainder_stays_open) ... ok
+test_two_sells_count_as_one_trade_and_money_adds_up (test_protection.PartialSells.test_two_sells_count_as_one_trade_and_money_adds_up) ... ok
+test_unfinished_partial_fill_is_not_booked (test_protection.PartialSells.test_unfinished_partial_fill_is_not_booked) ... ok
+test_failed_balance_read_does_not_halt (test_protection.Protection.test_failed_balance_read_does_not_halt) ... scan problem BTC/USDT: timeout
+test_one_failing_exit_does_not_block_another (test_protection.Protection.test_one_failing_exit_does_not_block_another) ... exit check failed BTC/USDT:
+test_unwatched_coin_is_still_protected (test_protection.Protection.test_unwatched_coin_is_still_protected) ... ok
+test_failed_restore_starts_stopped_and_keeps_old_backup (test_protection.SurvivingRestarts.test_failed_restore_starts_stopped_and_keeps_old_backup) ... ok
+test_stop_is_backed_up (test_protection.SurvivingRestarts.test_stop_is_backed_up) ... ok
+test_api_failure_halfway_through_pages_stores_nothing (test_recovery.Checkpoint.test_api_failure_halfway_through_pages_stores_nothing) ... ok
+test_crash_during_pagination_leaves_checkpoint_alone (test_recovery.Checkpoint.test_crash_during_pagination_leaves_checkpoint_alone) ... ok
+test_database_failure_before_checkpoint_rolls_everything_back (test_recovery.Checkpoint.test_database_failure_before_checkpoint_rolls_everything_back) ... ok
+test_persists_across_restart_with_overlap (test_recovery.Checkpoint.test_persists_across_restart_with_overlap) ... ok
+test_a_repeating_cursor_is_an_error_not_a_short_list (test_recovery.Pagination.test_a_repeating_cursor_is_an_error_not_a_short_list) ... ok
+test_volumes (test_recovery.Pagination.test_volumes) ... ok
+test_windows_beyond_seven_days (test_recovery.Pagination.test_windows_beyond_seven_days) ... ok
+test_delayed_execution_details_are_pending_then_recovered (test_recovery.Records.test_delayed_execution_details_are_pending_then_recovered) ... ok
+test_offline_fill_of_a_recorded_order_is_added_once (test_recovery.Records.test_offline_fill_of_a_recorded_order_is_added_once) ... ok
+test_older_summary_row_is_not_duplicated (test_recovery.Records.test_older_summary_row_is_not_duplicated) ... ok
+test_pending_entry_is_settled_after_it_leaves_the_window (test_recovery.Records.test_pending_entry_is_settled_after_it_leaves_the_window) ... ok
+test_report_command_shows_the_four_groups_and_buys_nothing (test_recovery.Records.test_report_command_shows_the_four_groups_and_buys_nothing) ... ok
+test_unknown_and_missing_order_ids_are_reported_never_adopted (test_recovery.Records.test_unknown_and_missing_order_ids_are_reported_never_adopted) ... ok
+test_saved_but_never_reached_bybit (test_recovery.RestartAtEveryOrderState.test_saved_but_never_reached_bybit) ... ok
+test_sent_filled_and_reply_lost_or_not_recorded (test_recovery.RestartAtEveryOrderState.test_sent_filled_and_reply_lost_or_not_recorded) ... ok
+test_bad_or_non_bybit_data_records_nothing (test_regime.Monitoring.test_bad_or_non_bybit_data_records_nothing) ... ok
+test_it_cannot_place_orders_and_does_not_touch_trades (test_regime.Monitoring.test_it_cannot_place_orders_and_does_not_touch_trades) ... ok
+test_nothing_before_the_forward_date_counts (test_regime.Monitoring.test_nothing_before_the_forward_date_counts) ... ok
+test_records_and_closes_signals (test_regime.Monitoring.test_records_and_closes_signals) ... ok
+test_restarts_and_repeats_give_the_same_record (test_regime.Monitoring.test_restarts_and_repeats_give_the_same_record) ... ok
+test_switch_off (test_regime.Monitoring.test_switch_off) ... ok
+test_confirmation_reduces_switching (test_regime.Regimes.test_confirmation_reduces_switching) ... ok
+test_conflicting_timeframes (test_regime.Regimes.test_conflicting_timeframes) ... ok
+test_later_bars_never_change_earlier_labels (test_regime.Regimes.test_later_bars_never_change_earlier_labels) ... ok
+test_market_breadth_labels_and_missing_coins (test_regime.Regimes.test_market_breadth_labels_and_missing_coins) ... ok
+test_only_closed_higher_bars_are_used (test_regime.Regimes.test_only_closed_higher_bars_are_used) ... ok
+test_shock_warning_is_immediate_and_gap_is_flagged (test_regime.Regimes.test_shock_warning_is_immediate_and_gap_is_flagged) ... ok
+test_trends_and_short_history (test_regime.Regimes.test_trends_and_short_history) ... ok
+test_a_failing_strategy_is_reported_not_swallowed_silently (test_research.Commands.test_a_failing_strategy_is_reported_not_swallowed_silently) ... backtest failed:
+test_backtest_needs_data_then_reports_and_sends_the_trades (test_research.Commands.test_backtest_needs_data_then_reports_and_sends_the_trades) ... ok
+test_data_load_status_and_busy_guard (test_research.Commands.test_data_load_status_and_busy_guard) ... ok
+test_report_states_what_was_really_covered (test_research.Commands.test_report_states_what_was_really_covered) ... ok
+test_impossible_candles_are_refused_and_holes_are_repaired (test_research.DataQuality.test_impossible_candles_are_refused_and_holes_are_repaired) ... ok
+test_blind_entry_yardstick_has_an_edge_in_a_rising_market_and_not_in_a_falling_one (test_research.Engine.test_blind_entry_yardstick_has_an_edge_in_a_rising_market_and_not_in_a_falling_one) ... ok
+test_one_position_at_a_time_and_open_trade_at_the_end_is_valued_at_the_last_close (test_research.Engine.test_one_position_at_a_time_and_open_trade_at_the_end_is_valued_at_the_last_close) ... ok
+test_stop_hit_loses_about_one_r_plus_costs (test_research.Engine.test_stop_hit_loses_about_one_r_plus_costs) ... ok
+test_stop_wins_when_one_bar_touches_both (test_research.Engine.test_stop_wins_when_one_bar_touches_both) ... ok
+test_strategy_only_ever_sees_closed_candles_and_complete_4h_bars (test_research.Engine.test_strategy_only_ever_sees_closed_candles_and_complete_4h_bars) ... ok
+test_summary_statistics (test_research.Engine.test_summary_statistics) ... ok
+test_target_hit_pays_the_exact_net_r_and_exits_only_on_later_bars (test_research.Engine.test_target_hit_pays_the_exact_net_r_and_exits_only_on_later_bars) ... ok
+test_a_failing_strategy_is_reported_not_swallowed_silently (test_research.ExportCommand.test_a_failing_strategy_is_reported_not_swallowed_silently) ... backtest failed:
+test_backtest_needs_data_then_reports_and_sends_the_trades (test_research.ExportCommand.test_backtest_needs_data_then_reports_and_sends_the_trades) ... ok
+test_data_load_status_and_busy_guard (test_research.ExportCommand.test_data_load_status_and_busy_guard) ... ok
+test_export_sends_one_csv_per_coin (test_research.ExportCommand.test_export_sends_one_csv_per_coin) ... ok
+test_report_states_what_was_really_covered (test_research.ExportCommand.test_report_states_what_was_really_covered) ... ok
+test_a_young_market_loads_only_what_exists (test_research.HistoryLoader.test_a_young_market_loads_only_what_exists) ... ok
+test_pages_through_history_and_excludes_the_unfinished_candle (test_research.HistoryLoader.test_pages_through_history_and_excludes_the_unfinished_candle) ... ok
+test_resumes_extends_forward_and_backfills (test_research.HistoryLoader.test_resumes_extends_forward_and_backfills) ... ok
+test_nothing_is_silently_replaced (test_research.Periods.test_nothing_is_silently_replaced) ... ok
+test_entry_is_the_next_open_with_levels_moved_along (test_research.Realism.test_entry_is_the_next_open_with_levels_moved_along) ... ok
+test_gap_through_the_stop_fills_at_the_open (test_research.Realism.test_gap_through_the_stop_fills_at_the_open) ... ok
+test_no_entry_across_a_data_gap (test_research.Realism.test_no_entry_across_a_data_gap) ... ok
+test_gate_all_wraps_every_strategy (test_research.RegimeGate.test_gate_all_wraps_every_strategy) ... ok
+test_only_accepted_signals_are_touched_and_unknown_regimes_are_refused (test_research.RegimeGate.test_only_accepted_signals_are_touched_and_unknown_regimes_are_refused) ... ok
+test_parse (test_research.RegimeGate.test_parse) ... ok
+test_settings_can_be_changed_switched_off_and_bad_input_changes_nothing (test_research.RegimeGate.test_settings_can_be_changed_switched_off_and_bad_input_changes_nothing) ... ok
+test_signal_is_refused_outside_the_allowed_regime_with_a_reason (test_research.RegimeGate.test_signal_is_refused_outside_the_allowed_regime_with_a_reason) ... ok
+test_W1_duplicate_and_out_of_order_fills_are_stored_once (test_step3_defects.AlreadyWorks.test_W1_duplicate_and_out_of_order_fills_are_stored_once) ... ok
+test_W2_lost_reply_is_looked_up_not_resent (test_step3_defects.AlreadyWorks.test_W2_lost_reply_is_looked_up_not_resent) ... ok
+test_D4_partial_exchange_sale_is_not_booked_twice_after_a_crash (test_step3_defects.Crashes.test_D4_partial_exchange_sale_is_not_booked_twice_after_a_crash) ... ok
+test_D5_buy_fills_are_stored_after_a_crash_behind_the_trade_row (test_step3_defects.Crashes.test_D5_buy_fills_are_stored_after_a_crash_behind_the_trade_row) ... ok
+test_D6_sell_fills_are_stored_after_a_crash_behind_the_trade_row (test_step3_defects.Crashes.test_D6_sell_fills_are_stored_after_a_crash_behind_the_trade_row) ... ok
+test_D1_one_order_with_120_fills_is_read_completely (test_step3_defects.History.test_D1_one_order_with_120_fills_is_read_completely) ... ok
+test_D2_250_fills_across_a_three_day_outage_are_all_seen (test_step3_defects.History.test_D2_250_fills_across_a_three_day_outage_are_all_seen) ... ok
+test_D3_sixty_open_orders_are_all_listed (test_step3_defects.History.test_D3_sixty_open_orders_are_all_listed) ... ok
+test_D7_stored_fill_ids_are_exchange_ids (test_step3_defects.SummaryFallback.test_D7_stored_fill_ids_are_exchange_ids) ... ok
+test_score_is_called_uncalibrated_and_failure_is_disclosed (test_step6.R1Presentation.test_score_is_called_uncalibrated_and_failure_is_disclosed) ... ok
+test_in_sample_and_backfilled_predictions_do_not_count (test_step6.R2Eligibility.test_in_sample_and_backfilled_predictions_do_not_count) ... ok
+test_failure_alerts_once_then_recovery_once (test_step6.R3Monitoring.test_failure_alerts_once_then_recovery_once) ... monitor signals failed
+test_stall_alerts_once (test_step6.R3Monitoring.test_stall_alerts_once) ... ok
+test_every_eligible_signal_is_scored_or_explained (test_step6.R4Ledger.test_every_eligible_signal_is_scored_or_explained) ... ok
+test_changed_corrupt_and_missing_models_are_refused_and_named (test_step6.R5Integrity.test_changed_corrupt_and_missing_models_are_refused_and_named) ... ok
+test_partial_sales_are_part_of_the_result (test_step6.R6WholePositions.test_partial_sales_are_part_of_the_result) ... ok
+test_a_real_scan_with_buys_off_yields_a_paper_evaluation_and_no_order (test_step6.R7FromTheBot.test_a_real_scan_with_buys_off_yields_a_paper_evaluation_and_no_order) ... ok
+test_a_late_signal_is_never_scored_as_forward (test_step6.R7Shadow.test_a_late_signal_is_never_scored_as_forward) ... ok
+test_new_recorded_signal_is_scored_before_its_outcome_and_followed (test_step6.R7Shadow.test_new_recorded_signal_is_scored_before_its_outcome_and_followed) ... ok
+test_the_first_reason_is_kept_when_a_signal_becomes_too_late (test_step6.R7Shadow.test_the_first_reason_is_kept_when_a_signal_becomes_too_late) ... ok
+Ran 378 tests in 30.901s
+OK
+===== FULL RUN full_1.22.0.txt =====
+test_failover_to_the_second_provider_then_to_raw_numbers (test_assistant.Answers.test_failover_to_the_second_provider_then_to_raw_numbers) ... ok
+test_history_is_limited_and_long_answers_are_cut (test_assistant.Answers.test_history_is_limited_and_long_answers_are_cut) ... ok
+test_hourly_limit_protects_the_free_tier (test_assistant.Answers.test_hourly_limit_protects_the_free_tier) ... ok
+test_instructions_inside_data_stay_inside_the_data_block (test_assistant.Answers.test_instructions_inside_data_stay_inside_the_data_block) ... ok
+test_prompt_contains_rules_and_data_but_never_the_key (test_assistant.Answers.test_prompt_contains_rules_and_data_but_never_the_key) ... ok
+test_without_a_model_the_numbers_are_returned_as_they_are (test_assistant.Answers.test_without_a_model_the_numbers_are_returned_as_they_are) ... ok
+test_diagnose_reports_success_failure_hints_and_models (test_assistant.Diagnostics.test_diagnose_reports_success_failure_hints_and_models) ... ok
+test_error_descriptions_are_readable_and_never_contain_the_key (test_assistant.Diagnostics.test_error_descriptions_are_readable_and_never_contain_the_key) ... ok
+test_every_request_carries_a_real_user_agent (test_assistant.Diagnostics.test_every_request_carries_a_real_user_agent) ... ok
+test_the_fallback_message_now_says_why (test_assistant.Diagnostics.test_the_fallback_message_now_says_why) ... ok
+test_adapters_build_the_right_requests_and_parse_replies (test_assistant.Providers.test_adapters_build_the_right_requests_and_parse_replies) ... ok
+test_env_parsing_defaults_and_a_second_provider (test_assistant.Providers.test_env_parsing_defaults_and_a_second_provider) ... ok
+test_gather_runs_only_known_read_only_tools_and_survives_failures (test_assistant.Routing.test_gather_runs_only_known_read_only_tools_and_survives_failures) ... ok
+test_questions_pick_the_right_reports (test_assistant.Routing.test_questions_pick_the_right_reports) ... ok
+test_all_accounting_commands_answer_in_demo_mode (test_astra.AccountingCommands.test_all_accounting_commands_answer_in_demo_mode) ... ok
+test_all_accounting_commands_answer_in_simulation (test_astra.AccountingCommands.test_all_accounting_commands_answer_in_simulation) ... ok
+test_fee_report_matches_the_trades (test_astra.AccountingCommands.test_fee_report_matches_the_trades) ... ok
+test_simulation_ledger_always_matches_the_simulated_cash (test_astra.AccountingCommands.test_simulation_ledger_always_matches_the_simulated_cash) ... ok
+test_a_full_trade_keeps_ledger_equal_to_the_exchange_wallet (test_astra.AccountingTests.test_a_full_trade_keeps_ledger_equal_to_the_exchange_wallet) ... ok
+test_an_astra_fill_missing_from_the_database_is_critical_until_recorded (test_astra.AccountingTests.test_an_astra_fill_missing_from_the_database_is_critical_until_recorded) ... ok
+test_opening_balance_comes_from_the_wallet (test_astra.AccountingTests.test_opening_balance_comes_from_the_wallet) ... ok
+test_outside_holdings_warn_and_accept_is_explicit_and_audited (test_astra.AccountingTests.test_outside_holdings_warn_and_accept_is_explicit_and_audited) ... ok
+test_reconciliation_runs_are_kept_for_the_audit_trail (test_astra.AccountingTests.test_reconciliation_runs_are_kept_for_the_audit_trail) ... ok
+test_recording_the_same_fills_twice_never_duplicates (test_astra.AccountingTests.test_recording_the_same_fills_twice_never_duplicates) ... ok
+test_testtrade_leaves_everything_reconciled (test_astra.AccountingTests.test_testtrade_leaves_everything_reconciled) ... ok
+test_connection_lost_then_restored (test_astra.AlertTests.test_connection_lost_then_restored) ... scan problem BTC/USDT: down
+test_daily_loss_limit_alert_sent_once (test_astra.AlertTests.test_daily_loss_limit_alert_sent_once) ... ok
+test_new_order_id_columns_exist_and_are_filled (test_astra.AlertTests.test_new_order_id_columns_exist_and_are_filled) ... ok
+test_stop_command_wording (test_astra.AlertTests.test_stop_command_wording) ... ok
+test_verify_failure_halts_and_bybit_outage_only_warns (test_astra.AlertTests.test_verify_failure_halts_and_bybit_outage_only_warns) ... ok
+test_backup_then_restore_on_fresh_disk (test_astra.BackupTests.test_backup_then_restore_on_fresh_disk) ... ok
+test_failed_backup_is_not_retried_every_minute (test_astra.BackupTests.test_failed_backup_is_not_retried_every_minute) ... backup failed: network down
+test_garbage_backup_is_refused (test_astra.BackupTests.test_garbage_backup_is_refused) ... ok
+test_no_backup_found_is_a_fresh_start (test_astra.BackupTests.test_no_backup_found_is_a_fresh_start) ... ok
+test_auto_opens_trade_and_backs_up (test_astra.BotTests.test_auto_opens_trade_and_backs_up) ... ok
+test_demo_mode_trade_and_fund (test_astra.BotTests.test_demo_mode_trade_and_fund) ... ok
+test_emergency_stop_blocks_new_trades (test_astra.BotTests.test_emergency_stop_blocks_new_trades) ... ok
+test_manual_mode_asks_then_approves (test_astra.BotTests.test_manual_mode_asks_then_approves) ... ok
+test_stranger_ignored (test_astra.BotTests.test_stranger_ignored) ... ok
+test_strategy_toggle_and_watchlist (test_astra.BotTests.test_strategy_toggle_and_watchlist) ... ok
+test_testtrade_is_disabled (test_astra.BotTests.test_testtrade_is_disabled) ... ok
+test_trade_closes_by_target_via_tick (test_astra.BotTests.test_trade_closes_by_target_via_tick) ... ok
+test_unconfirmed_fill_halts_trading (test_astra.BotTests.test_unconfirmed_fill_halts_trading) ... ok
+test_an_exchange_balance_refusal_does_not_flood_the_chat (test_astra.CashAwareSizing.test_an_exchange_balance_refusal_does_not_flood_the_chat) ... ok
+test_enough_cash_changes_nothing (test_astra.CashAwareSizing.test_enough_cash_changes_nothing) ... ok
+test_exposure_cap_leaves_cash_free (test_astra.CashAwareSizing.test_exposure_cap_leaves_cash_free) ... ok
+test_low_free_usdt_skips_quietly_and_never_sends_an_order (test_astra.CashAwareSizing.test_low_free_usdt_skips_quietly_and_never_sends_an_order) ... ok
+test_partial_cash_places_a_smaller_order_that_fits (test_astra.CashAwareSizing.test_partial_cash_places_a_smaller_order_that_fits) ... ok
+test_partial_cash_scales_the_trade_down (test_astra.CashAwareSizing.test_partial_cash_scales_the_trade_down) ... ok
+test_too_little_cash_skips_instead_of_a_tiny_trade (test_astra.CashAwareSizing.test_too_little_cash_skips_instead_of_a_tiny_trade) ... ok
+test_account_separates_real_holdings_from_dust (test_astra.ClarityAndFeeAware.test_account_separates_real_holdings_from_dust) ... ok
+test_baseline_can_be_shown_corrected_and_is_audited (test_astra.ClarityAndFeeAware.test_baseline_can_be_shown_corrected_and_is_audited) ... ok
+test_exposure_cap_can_be_the_limit (test_astra.ClarityAndFeeAware.test_exposure_cap_can_be_the_limit) ... ok
+test_fee_aware_size_makes_the_loss_at_the_stop_match_the_risk_budget (test_astra.ClarityAndFeeAware.test_fee_aware_size_makes_the_loss_at_the_stop_match_the_risk_budget) ... ok
+test_tradable_now_is_free_cash_or_the_exposure_room (test_astra.ClarityAndFeeAware.test_tradable_now_is_free_cash_or_the_exposure_room) ... ok
+test_defaults_load (test_astra.ConfigAndSafety.test_defaults_load) ... ok
+test_env_overrides (test_astra.ConfigAndSafety.test_env_overrides) ... ok
+test_live_trading_is_refused (test_astra.ConfigAndSafety.test_live_trading_is_refused) ... ok
+test_auto_and_stop_buttons (test_astra.DashboardTests.test_auto_and_stop_buttons) ... ok
+test_button_edits_the_same_message_with_navigation (test_astra.DashboardTests.test_button_edits_the_same_message_with_navigation) ... ok
+test_chart_command_sends_a_photo (test_astra.DashboardTests.test_chart_command_sends_a_photo) ... ok
+test_charts_are_real_png_images (test_astra.DashboardTests.test_charts_are_real_png_images) ... ok
+test_export_contains_every_dataset_and_a_readme (test_astra.DashboardTests.test_export_contains_every_dataset_and_a_readme) ... ok
+test_information_commands_all_answer (test_astra.DashboardTests.test_information_commands_all_answer) ... ok
+test_menu_shows_buttons_and_state (test_astra.DashboardTests.test_menu_shows_buttons_and_state) ... ok
+test_stranger_cannot_press_buttons (test_astra.DashboardTests.test_stranger_cannot_press_buttons) ... ok
+test_features_and_regime (test_astra.DecisionData.test_features_and_regime) ... ok
+test_model_version_is_recorded (test_astra.DecisionData.test_model_version_is_recorded) ... ok
+test_orders_and_risk_events_are_recorded (test_astra.DecisionData.test_orders_and_risk_events_are_recorded) ... ok
+test_outcomes_are_resolved_from_later_closed_candles_only (test_astra.DecisionData.test_outcomes_are_resolved_from_later_closed_candles_only) ... ok
+test_scan_records_features_and_links_every_signal (test_astra.DecisionData.test_scan_records_features_and_links_every_signal) ... ok
+test_snapshots_record_portfolio_state (test_astra.DecisionData.test_snapshots_record_portfolio_state) ... ok
+test_triple_barrier_labels (test_astra.DecisionData.test_triple_barrier_labels) ... ok
+test_v1_1_database_gets_decision_link_column (test_astra.DecisionData.test_v1_1_database_gets_decision_link_column) ... ok
+test_below_minimum_size_is_a_skip (test_astra.DemoBrokerTests.test_below_minimum_size_is_a_skip) ... ok
+test_demo_trades_are_invisible_to_sim_broker (test_astra.DemoBrokerTests.test_demo_trades_are_invisible_to_sim_broker) ... ok
+test_exchange_refusal_is_a_skip (test_astra.DemoBrokerTests.test_exchange_refusal_is_a_skip) ... ok
+test_open_and_close_round_trip (test_astra.DemoBrokerTests.test_open_and_close_round_trip) ... ok
+test_rounding_helpers (test_astra.DemoBrokerTests.test_rounding_helpers) ... ok
+test_unconfirmed_fill_raises (test_astra.DemoBrokerTests.test_unconfirmed_fill_raises) ... ok
+test_zero_starting_equity_is_replaced_by_first_funded_balance (test_astra.DemoBrokerTests.test_zero_starting_equity_is_replaced_by_first_funded_balance) ... ok
+test_a_few_billionths_of_a_coin_is_ignored_but_real_amounts_are_not (test_astra.DustIsNotADifference.test_a_few_billionths_of_a_coin_is_ignored_but_real_amounts_are_not) ... ok
+test_reconcile_account_and_accept_stay_quiet_about_dust (test_astra.DustIsNotADifference.test_reconcile_account_and_accept_stay_quiet_about_dust) ... ok
+test_fund_after_baseline_is_not_counted_as_profit (test_astra.EquityAndStats.test_fund_after_baseline_is_not_counted_as_profit) ... ok
+test_status_breaks_down_pnl (test_astra.EquityAndStats.test_status_breaks_down_pnl) ... ok
+test_strategy_statistics (test_astra.EquityAndStats.test_strategy_statistics) ... ok
+test_every_dollar_of_change_is_attributed (test_astra.EquityExplanation.test_every_dollar_of_change_is_attributed) ... ok
+test_open_fees_and_realised_pnl_are_not_double_counted (test_astra.EquityExplanation.test_open_fees_and_realised_pnl_are_not_double_counted) ... ok
+test_broker_places_no_order_when_unverified (test_astra.GuardTests.test_broker_places_no_order_when_unverified) ... ok
+test_changed_account_is_refused_until_confirmed (test_astra.GuardTests.test_changed_account_is_refused_until_confirmed) ... ok
+test_good_demo_key_passes_and_pins_account (test_astra.GuardTests.test_good_demo_key_passes_and_pins_account) ... ok
+test_unreachable_blocks_opening_but_not_closing (test_astra.GuardTests.test_unreachable_blocks_opening_but_not_closing) ... ok
+test_unsafe_keys_are_refused (test_astra.GuardTests.test_unsafe_keys_are_refused) ... ok
+test_every_pass_of_the_main_loop_sends_a_heartbeat (test_astra.HealthWatchdog.test_every_pass_of_the_main_loop_sends_a_heartbeat) ... ok
+test_health_fails_when_the_main_loop_goes_silent_and_recovers (test_astra.HealthWatchdog.test_health_fails_when_the_main_loop_goes_silent_and_recovers) ... ok
+test_history_marks_astra_fills_recorded_and_unrecorded_and_manual (test_astra.HistoryCommand.test_history_marks_astra_fills_recorded_and_unrecorded_and_manual) ... ok
+test_history_usage_empty_and_simulation (test_astra.HistoryCommand.test_history_usage_empty_and_simulation) ... ok
+test_ema_rsi_atr_basics (test_astra.Indicators.test_ema_rsi_atr_basics) ... ok
+test_insights_flag_only_well_supported_patterns_and_warn_about_chance (test_astra.InsightsTests.test_insights_flag_only_well_supported_patterns_and_warn_about_chance) ... ok
+test_overlapping_hourly_decisions_are_not_counted_as_independent (test_astra.InsightsTests.test_overlapping_hourly_decisions_are_not_counted_as_independent) ... ok
+test_reason_numbers_are_normalised (test_astra.InsightsTests.test_reason_numbers_are_normalised) ... ok
+test_rejection_verdicts_need_enough_data (test_astra.InsightsTests.test_rejection_verdicts_need_enough_data) ... ok
+test_strategy_stats_include_expectancy_and_confidence (test_astra.InsightsTests.test_strategy_stats_include_expectancy_and_confidence) ... ok
+test_wilson_interval (test_astra.InsightsTests.test_wilson_interval) ... ok
+test_buy_and_sell_balance_with_fees_in_either_coin (test_astra.LedgerTests.test_buy_and_sell_balance_with_fees_in_either_coin) ... ok
+test_database_refuses_to_edit_or_delete_ledger_rows (test_astra.LedgerTests.test_database_refuses_to_edit_or_delete_ledger_rows) ... ok
+test_recent_transactions_newest_first (test_astra.LedgerTests.test_recent_transactions_newest_first) ... ok
+test_unbalanced_transaction_is_refused_and_writes_nothing (test_astra.LedgerTests.test_unbalanced_transaction_is_refused_and_writes_nothing) ... ok
+test_unexplained_ignores_rounding_but_sees_real_differences (test_astra.LedgerTests.test_unexplained_ignores_rounding_but_sees_real_differences) ... ok
+test_all_sources_down_raises (test_astra.MarketFallback.test_all_sources_down_raises) ... ok
+test_falls_back_to_binance (test_astra.MarketFallback.test_falls_back_to_binance) ... ok
+test_a_win_breaks_the_streak (test_astra.NewRiskControls.test_a_win_breaks_the_streak) ... ok
+test_consecutive_loss_pause_and_expiry (test_astra.NewRiskControls.test_consecutive_loss_pause_and_expiry) ... ok
+test_max_drawdown_triggers_emergency_stop_until_resumed (test_astra.NewRiskControls.test_max_drawdown_triggers_emergency_stop_until_resumed) ... ok
+test_old_losses_do_not_count_for_the_week (test_astra.NewRiskControls.test_old_losses_do_not_count_for_the_week) ... ok
+test_weekly_loss_limit (test_astra.NewRiskControls.test_weekly_loss_limit) ... ok
+test_astra_orders_from_before_the_upgrade_are_ignored (test_astra.ReconcileTests.test_astra_orders_from_before_the_upgrade_are_ignored) ... ok
+test_bot_halts_on_critical_mismatch_and_reports_clean_later (test_astra.ReconcileTests.test_bot_halts_on_critical_mismatch_and_reports_clean_later) ... ok
+test_clean_when_database_matches_exchange (test_astra.ReconcileTests.test_clean_when_database_matches_exchange) ... ok
+test_manual_orders_not_made_by_astra_are_ignored (test_astra.ReconcileTests.test_manual_orders_not_made_by_astra_are_ignored) ... ok
+test_missing_holdings_is_critical (test_astra.ReconcileTests.test_missing_holdings_is_critical) ... ok
+test_open_order_is_a_warning (test_astra.ReconcileTests.test_open_order_is_a_warning) ... ok
+test_price_through_stop_is_critical (test_astra.ReconcileTests.test_price_through_stop_is_critical) ... ok
+test_unknown_astra_order_is_critical (test_astra.ReconcileTests.test_unknown_astra_order_is_critical) ... ok
+test_untracked_holdings_is_a_warning (test_astra.ReconcileTests.test_untracked_holdings_is_a_warning) ... ok
+test_a_neighbouring_trade_cannot_hide_an_unrecorded_buy (test_astra.RecoveryAndAdoption.test_a_neighbouring_trade_cannot_hide_an_unrecorded_buy) ... ok
+test_adopt_previews_then_takes_over_an_unrecorded_astra_buy (test_astra.RecoveryAndAdoption.test_adopt_previews_then_takes_over_an_unrecorded_astra_buy) ... ok
+test_adopt_refuses_when_the_wallet_is_not_explained_by_astra_buys (test_astra.RecoveryAndAdoption.test_adopt_refuses_when_the_wallet_is_not_explained_by_astra_buys) ... ok
+test_fill_confirmation_falls_back_to_the_order_summary (test_astra.RecoveryAndAdoption.test_fill_confirmation_falls_back_to_the_order_summary) ... ok
+test_unconfirmed_buy_is_recovered_automatically_and_trading_resumes (test_astra.RecoveryAndAdoption.test_unconfirmed_buy_is_recovered_automatically_and_trading_resumes) ... ok
+test_unconfirmed_sell_is_finished_later_and_not_sold_twice (test_astra.RecoveryAndAdoption.test_unconfirmed_sell_is_finished_later_and_not_sold_twice) ... ok
+test_changing_amounts_do_not_repeat_the_same_alert (test_astra.RegressionFromLiveRun.test_changing_amounts_do_not_repeat_the_same_alert) ... ok
+test_testtrade_orders_do_not_trigger_a_reconcile_mismatch (test_astra.RegressionFromLiveRun.test_testtrade_orders_do_not_trigger_a_reconcile_mismatch) ... ok
+test_daily_loss_limit_blocks (test_astra.RiskAndSim.test_daily_loss_limit_blocks) ... ok
+test_position_size_cap_and_bad_stop (test_astra.RiskAndSim.test_position_size_cap_and_bad_stop) ... ok
+test_position_size_risks_half_percent (test_astra.RiskAndSim.test_position_size_risks_half_percent) ... ok
+test_sim_trade_lifecycle_and_limits (test_astra.RiskAndSim.test_sim_trade_lifecycle_and_limits) ... ok
+test_stop_wins_when_both_touched (test_astra.RiskAndSim.test_stop_wins_when_both_touched) ... ok
+test_combined_open_risk_cap (test_astra.RiskV11.test_combined_open_risk_cap) ... ok
+test_config_limits_and_leverage_guard (test_astra.RiskV11.test_config_limits_and_leverage_guard) ... ok
+test_risk_command (test_astra.RiskV11.test_risk_command) ... ok
+test_breakout_fires (test_astra.Strategies.test_breakout_fires) ... ok
+test_no_crash_on_random_data (test_astra.Strategies.test_no_crash_on_random_data) ... ok
+test_oversold_bounce_fires (test_astra.Strategies.test_oversold_bounce_fires) ... ok
+test_pullback_fires (test_astra.Strategies.test_pullback_fires) ... ok
+test_short_history_rejected (test_astra.Strategies.test_short_history_rejected) ... ok
+test_daily_audit_is_sent_once_per_day (test_astra.UniverseAndGates.test_daily_audit_is_sent_once_per_day) ... ok
+test_every_order_decision_leaves_a_receipt (test_astra.UniverseAndGates.test_every_order_decision_leaves_a_receipt) ... ok
+test_execution_report_incidents_and_screen_commands (test_astra.UniverseAndGates.test_execution_report_incidents_and_screen_commands) ... ok
+test_export_includes_receipts (test_astra.UniverseAndGates.test_export_includes_receipts) ... ok
+test_fresh_market_data_passes_the_gate (test_astra.UniverseAndGates.test_fresh_market_data_passes_the_gate) ... ok
+test_order_book_walk_gives_average_price_and_slippage (test_astra.UniverseAndGates.test_order_book_walk_gives_average_price_and_slippage) ... ok
+test_orders_need_bybit_data_not_a_fallback_exchange (test_astra.UniverseAndGates.test_orders_need_bybit_data_not_a_fallback_exchange) ... ok
+test_screen_keeps_only_liquid_tight_tradable_usdt_markets (test_astra.UniverseAndGates.test_screen_keeps_only_liquid_tight_tradable_usdt_markets) ... ok
+test_shadow_coin_is_recorded_but_never_traded (test_astra.UniverseAndGates.test_shadow_coin_is_recorded_but_never_traded) ... ok
+test_shadow_commands_validate_against_bybit (test_astra.UniverseAndGates.test_shadow_commands_validate_against_bybit) ... ok
+test_stale_market_data_is_refused_and_reported_once (test_astra.UniverseAndGates.test_stale_market_data_is_refused_and_reported_once) ... ok
+test_old_config_without_new_risk_fields_still_loads (test_astra.UpgradeCompatibility.test_old_config_without_new_risk_fields_still_loads) ... /tmp/r/test_astra.py:630: ResourceWarning: unclosed file <_io.TextIOWrapper name='config.yaml' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_astra.py:633: ResourceWarning: unclosed file <_io.TextIOWrapper name='/tmp/tmpmn5rm1nu/old.yaml' mode='w' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_v1_0_database_is_migrated_in_place (test_astra.UpgradeCompatibility.test_v1_0_database_is_migrated_in_place) ... ok
+test_backupcheck_passes_and_leaves_the_live_database_alone (test_backup_restore.Acceptance.test_backupcheck_passes_and_leaves_the_live_database_alone) ... ok
+test_committed_data_still_in_the_wal_file_is_included (test_backup_restore.Acceptance.test_committed_data_still_in_the_wal_file_is_included) ... ok
+test_damaged_or_missing_history_part_is_reported_and_leaves_no_partial_file (test_backup_restore.Acceptance.test_damaged_or_missing_history_part_is_reported_and_leaves_no_partial_file) ... ok
+test_failed_history_upload_keeps_records_backup_and_says_so (test_backup_restore.Acceptance.test_failed_history_upload_keeps_records_backup_and_says_so) ... ok
+test_history_parts_upload_only_when_changed (test_backup_restore.Acceptance.test_history_parts_upload_only_when_changed) ... ok
+test_older_version_backup_still_restores_but_is_not_called_verified (test_backup_restore.Acceptance.test_older_version_backup_still_restores_but_is_not_called_verified) ... ok
+test_one_earlier_copy_is_kept (test_backup_restore.Acceptance.test_one_earlier_copy_is_kept) ... ok
+test_round_trip_plain_and_compressed_is_verified_and_usable (test_backup_restore.Acceptance.test_round_trip_plain_and_compressed_is_verified_and_usable) ... ok
+test_truncated_garbage_and_changed_schema_start_stopped (test_backup_restore.Acceptance.test_truncated_garbage_and_changed_schema_start_stopped) ... ok
+test_backup_too_big_to_restore_does_not_replace_the_good_one (test_backup_restore.Defects.test_backup_too_big_to_restore_does_not_replace_the_good_one) ... the backup is too large to restore; the previous pinned copy was kept
+test_history_survives_a_wiped_disk (test_backup_restore.Defects.test_history_survives_a_wiped_disk) ... ok
+test_leftover_wal_file_does_not_spoil_a_restore (test_backup_restore.Defects.test_leftover_wal_file_does_not_spoil_a_restore) ... ok
+test_missing_rows_are_refused (test_backup_restore.Defects.test_missing_rows_are_refused) ... ok
+test_missing_table_is_refused (test_backup_restore.Defects.test_missing_table_is_refused) ... ok
+test_uncommitted_writes_are_not_in_the_snapshot (test_backup_restore.Defects.test_uncommitted_writes_are_not_in_the_snapshot) ... ok
+test_api_failure_marks_the_report_incomplete (test_books.Books.test_api_failure_marks_the_report_incomplete) ... ok
+test_carried_exception_stays_unresolved_even_with_records (test_books.Books.test_carried_exception_stays_unresolved_even_with_records) ... ok
+test_clean_books_match_to_the_coin (test_books.Books.test_clean_books_match_to_the_coin) ... ok
+test_command_in_the_bot_changes_nothing (test_books.Books.test_command_in_the_bot_changes_nothing) ... ok
+test_database_is_byte_for_byte_unchanged_and_only_get_requests (test_books.Books.test_database_is_byte_for_byte_unchanged_and_only_get_requests) ... ok
+test_incomplete_answers_and_a_moving_wallet_are_not_reconciled (test_books.Books.test_incomplete_answers_and_a_moving_wallet_are_not_reconciled) ... ok
+test_missing_ledger_and_wrong_fee_are_reported_with_amounts (test_books.Books.test_missing_ledger_and_wrong_fee_are_reported_with_amounts) ... ok
+test_pagination_partial_fills_and_duplicates (test_books.Books.test_pagination_partial_fills_and_duplicates) ... ok
+test_realised_unrealised_dust_and_demo_tests (test_books.Books.test_realised_unrealised_dust_and_demo_tests) ... ok
+test_resting_orders_known_and_unknown (test_books.Books.test_resting_orders_known_and_unknown) ... ok
+test_the_copy_cannot_be_written_even_by_mistake (test_books.Books.test_the_copy_cannot_be_written_even_by_mistake) ... ok
+test_transfers_and_unexplained_amounts_are_shown_not_forced (test_books.Books.test_transfers_and_unexplained_amounts_are_shown_not_forced) ... ok
+test_unknown_order_stays_unresolved_and_lookalikes_are_only_candidates (test_books.Books.test_unknown_order_stays_unresolved_and_lookalikes_are_only_candidates) ... ok
+test_older_order_needs_no_ledger_entry_and_old_carried_orders_are_fetched (test_books.LedgerStart.test_older_order_needs_no_ledger_entry_and_old_carried_orders_are_fetched) ... ok
+test_every_record_type_searched_really_exists (test_books.Schema.test_every_record_type_searched_really_exists) ... ok
+test_documented_exchange_contract_is_met (test_botler.Extension.test_documented_exchange_contract_is_met) ... ok
+test_answers_change_nothing (test_botler.Knowledge.test_answers_change_nothing) ... ok
+test_code_is_not_sent_to_the_ai_unless_allowed (test_botler.Knowledge.test_code_is_not_sent_to_the_ai_unless_allowed) ... ok
+test_finds_code_with_its_location (test_botler.Knowledge.test_finds_code_with_its_location) ... ok
+test_finds_research_findings (test_botler.Knowledge.test_finds_research_findings) ... ok
+test_secrets_are_hidden (test_botler.Knowledge.test_secrets_are_hidden) ... ok
+test_settings_show_limits_but_no_ids (test_botler.Knowledge.test_settings_show_limits_but_no_ids) ... ok
+test_every_button_does_something (test_bybit_stops.Buttons.test_every_button_does_something) ... ok
+test_keyboard_stays_open (test_bybit_stops.Buttons.test_keyboard_stays_open) ... ok
+test_stop_is_immediate_but_resume_asks (test_bybit_stops.Buttons.test_stop_is_immediate_but_resume_asks) ... ok
+test_backup_sell_only_after_bybit_fails_to_act (test_bybit_stops.OnExchange.test_backup_sell_only_after_bybit_fails_to_act) ... ok
+test_both_orders_are_placed_once (test_bybit_stops.OnExchange.test_both_orders_are_placed_once) ... ok
+test_exchange_stop_is_recorded_once_and_the_target_is_cancelled (test_bybit_stops.OnExchange.test_exchange_stop_is_recorded_once_and_the_target_is_cancelled) ... ok
+test_lost_reply_does_not_create_duplicates (test_bybit_stops.OnExchange.test_lost_reply_does_not_create_duplicates) ... ok
+test_manual_close_cancels_bybit_orders_first (test_bybit_stops.OnExchange.test_manual_close_cancels_bybit_orders_first) ... ok
+test_never_sells_twice_when_bybit_already_triggered (test_bybit_stops.OnExchange.test_never_sells_twice_when_bybit_already_triggered) ... ok
+test_partial_fill_reprotects_the_remainder (test_bybit_stops.OnExchange.test_partial_fill_reprotects_the_remainder) ... ok
+test_reconcile_accepts_the_resting_orders (test_bybit_stops.OnExchange.test_reconcile_accepts_the_resting_orders) ... ok
+test_refusal_warns_and_leaves_the_software_stop_working (test_bybit_stops.OnExchange.test_refusal_warns_and_leaves_the_software_stop_working) ... ok
+test_switch_off_and_report (test_bybit_stops.OnExchange.test_switch_off_and_report) ... ok
+test_unknown_leftover_orders_are_cancelled (test_bybit_stops.OnExchange.test_unknown_leftover_orders_are_cancelled) ... ok
+test_resume_and_close_do_nothing_until_confirmed (test_commands.Confirmation.test_resume_and_close_do_nothing_until_confirmed) ... ok
+test_stale_buy_approval_is_refused (test_commands.Confirmation.test_stale_buy_approval_is_refused) ... ok
+test_protection_and_exits_continue_while_stopped_and_after_refusals (test_commands.ControlsStillWork.test_protection_and_exits_continue_while_stopped_and_after_refusals) ... ok
+test_stop_loss_still_closes_and_protect_still_reports (test_commands.ControlsStillWork.test_stop_loss_still_closes_and_protect_still_reports) ... ok
+test_one_confirm_button_works_once (test_commands.Duplicates.test_one_confirm_button_works_once) ... ok
+test_same_message_delivered_twice_runs_once (test_commands.Duplicates.test_same_message_delivered_twice_runs_once) ... ok
+test_only_the_owner_and_only_an_unambiguous_command (test_commands.Emergency.test_only_the_owner_and_only_an_unambiguous_command) ... ok
+test_stop_and_kill_run_at_any_age_and_across_a_restart (test_commands.Emergency.test_stop_and_kill_run_at_any_age_and_across_a_restart) ... ok
+test_stop_works_even_if_the_command_record_cannot_be_written (test_commands.Emergency.test_stop_works_even_if_the_command_record_cannot_be_written) ... could not record the handled STOP
+test_the_same_stop_delivered_again_does_not_undo_a_resume (test_commands.Emergency.test_the_same_stop_delivered_again_does_not_undo_a_resume) ... ok
+test_queued_and_replayed_commands_do_not_run_after_a_restart (test_commands.Restart.test_queued_and_replayed_commands_do_not_run_after_a_restart) ... ok
+test_the_record_survives_on_disk_and_also_protects_without_it (test_commands.Restart.test_the_record_survives_on_disk_and_also_protects_without_it) ... ok
+test_fresh_command_runs (test_commands.Stale.test_fresh_command_runs) ... ok
+test_old_buttons_are_refused (test_commands.Stale.test_old_buttons_are_refused) ... ok
+test_old_trading_commands_change_nothing (test_commands.Stale.test_old_trading_commands_change_nothing) ... ok
+test_read_only_commands_and_buttons_never_expire (test_commands.Stale.test_read_only_commands_and_buttons_never_expire) ... ok
+test_places_no_order_by_any_spelling (test_commands.TestTradeDisabled.test_places_no_order_by_any_spelling) ... ok
+test_asking_sends_nothing (test_demotest.Confirmation.test_asking_sends_nothing) ... ok
+test_refusals (test_demotest.Confirmation.test_refusals) ... ok
+test_stale_expired_restarted_or_stopped_never_buys (test_demotest.Confirmation.test_stale_expired_restarted_or_stopped_never_buys) ... ok
+test_tap_once_buys_once_under_the_cap_with_one_resting_order (test_demotest.Confirmation.test_tap_once_buys_once_under_the_cap_with_one_resting_order) ... ok
+test_cleanup_needs_its_own_tap_and_waits_for_confirmed_cancel (test_demotest.Failures.test_cleanup_needs_its_own_tap_and_waits_for_confirmed_cancel) ... ok
+test_daily_and_single_session_limits (test_demotest.Failures.test_daily_and_single_session_limits) ... ok
+test_fill_while_the_bot_was_down_is_recorded_once (test_demotest.Failures.test_fill_while_the_bot_was_down_is_recorded_once) ... ok
+test_lost_buy_reply_is_looked_up_never_resent (test_demotest.Failures.test_lost_buy_reply_is_looked_up_never_resent) ... ok
+test_lost_database_is_noticed_and_nothing_is_sold_or_bought (test_demotest.Failures.test_lost_database_is_noticed_and_nothing_is_sold_or_bought) ... ok
+test_rejected_order_is_not_called_protected (test_demotest.Failures.test_rejected_order_is_not_called_protected) ... ok
+test_full_fill_passes_and_earlier_coins_are_untouched (test_demotest.Isolation.test_full_fill_passes_and_earlier_coins_are_untouched) ... ok
+test_ordinary_protection_and_exits_leave_the_test_alone (test_demotest.Isolation.test_ordinary_protection_and_exits_leave_the_test_alone) ... ok
+test_partial_fill_is_reprotected_once (test_demotest.Isolation.test_partial_fill_is_reprotected_once) ... ok
+test_reconcile_during_and_after_a_test_does_not_halt (test_demotest.Reconciliation.test_reconcile_during_and_after_a_test_does_not_halt) ... ok
+test_delayed_cancellation_is_not_treated_as_done (test_dual_orders.BothDirections.test_delayed_cancellation_is_not_treated_as_done) ... ok
+test_full_fill_cancels_the_other (test_dual_orders.BothDirections.test_full_fill_cancels_the_other) ... ok
+test_leftover_that_sells_before_cancel_takes_effect_is_reported_loudly (test_dual_orders.BothDirections.test_leftover_that_sells_before_cancel_takes_effect_is_reported_loudly) ... ok
+test_partial_fill_replaces_both_for_the_remainder (test_dual_orders.BothDirections.test_partial_fill_replaces_both_for_the_remainder) ... ok
+test_partial_fill_with_delayed_cancel_adds_no_order_until_confirmed (test_dual_orders.BothDirections.test_partial_fill_with_delayed_cancel_adds_no_order_until_confirmed) ... ok
+test_asking_removes_nothing_and_warns_with_the_count (test_dual_orders.ProtectOff.test_asking_removes_nothing_and_warns_with_the_count) ... ok
+test_changed_position_count_needs_a_new_warning (test_dual_orders.ProtectOff.test_changed_position_count_needs_a_new_warning) ... ok
+test_fresh_confirmation_removes_and_works_only_once (test_dual_orders.ProtectOff.test_fresh_confirmation_removes_and_works_only_once) ... ok
+test_restart_cancels_a_waiting_confirmation (test_dual_orders.ProtectOff.test_restart_cancels_a_waiting_confirmation) ... ok
+test_slow_cancellation_is_reported_as_unconfirmed (test_dual_orders.ProtectOff.test_slow_cancellation_is_reported_as_unconfirmed) ... ok
+test_stale_command_and_expired_button_change_nothing (test_dual_orders.ProtectOff.test_stale_command_and_expired_button_change_nothing) ... ok
+test_fill_while_offline_is_recorded_once_and_the_other_cancelled (test_dual_orders.RestartRecovery.test_fill_while_offline_is_recorded_once_and_the_other_cancelled) ... ok
+test_unconfirmed_cancel_is_finished_after_restart (test_dual_orders.RestartRecovery.test_unconfirmed_cancel_is_finished_after_restart) ... ok
+test_auto_and_status_say_off (test_entries_off.EntriesOff.test_auto_and_status_say_off) ... ok
+test_broker_refuses_every_strategy (test_entries_off.EntriesOff.test_broker_refuses_every_strategy) ... ok
+test_existing_position_stays_managed (test_entries_off.EntriesOff.test_existing_position_stays_managed) ... ok
+test_no_prompt_and_no_order_from_scanning_in_either_mode (test_entries_off.EntriesOff.test_no_prompt_and_no_order_from_scanning_in_either_mode) ... ok
+test_off_as_shipped (test_entries_off.EntriesOff.test_off_as_shipped) ... ok
+test_old_prompt_cannot_be_approved (test_entries_off.EntriesOff.test_old_prompt_cannot_be_approved) ... ok
+test_crash_after_sending_is_recovered_once (test_execution.Intents.test_crash_after_sending_is_recovered_once) ... ok
+test_no_second_order_while_one_is_unresolved (test_execution.Intents.test_no_second_order_while_one_is_unresolved) ... ok
+test_old_pending_list_is_imported (test_execution.Intents.test_old_pending_list_is_imported) ... ok
+test_refused_order_is_closed_off (test_execution.Intents.test_refused_order_is_closed_off) ... ok
+test_settling_an_order_does_not_lift_a_manual_stop (test_execution.Intents.test_settling_an_order_does_not_lift_a_manual_stop) ... ok
+test_timeout_is_not_treated_as_not_placed_until_repeatedly_absent (test_execution.Intents.test_timeout_is_not_treated_as_not_placed_until_repeatedly_absent) ... ok
+test_written_before_the_order_is_sent (test_execution.Intents.test_written_before_the_order_is_sent) ... ok
+test_good_book_buys_and_exits_ignore_the_book (test_execution.Liquidity.test_good_book_buys_and_exits_ignore_the_book) ... ok
+test_wide_spread_thin_book_and_slippage_skip_the_entry (test_execution.Liquidity.test_wide_spread_thin_book_and_slippage_skip_the_entry) ... ok
+test_no_method_or_command_is_defined_twice (test_exits.Commands.test_no_method_or_command_is_defined_twice) ... /tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_assistant.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_features.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_universe.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='check_lab.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_step6.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_recovery_pages.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_entries_off.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_ledger.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_botler.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='main.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_regime.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_research.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_leverage.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='leverage_study.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_step3_defects.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_exits.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_integration.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_market.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_adopt.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_robust.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='holdout.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_insights.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_recovery.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_books.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_eval.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_accounting.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_assistant.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='check_monitor.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_commands.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_manifest.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_train.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_execution.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_data.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_exchange.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_stats.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_backup.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='exit_study.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_grid.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_guard.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_safety.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_health.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_commands.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_protection.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='lab.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_regime.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_strategies.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_knowledge.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_demotest.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_research.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_ui.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_intents.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_books.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_bybit_stops.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_export.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_reconcile.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_astra.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_brokers.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_recovery.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_protect.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_gate.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_indicators.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_config.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_demotest.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_monitor.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_backup_restore.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_dual_orders.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_research.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_charts.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='regime_study.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_tg.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_checks.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='sim_perp.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_ml.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_ml.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_risk.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_portfolio.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_exits.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='test_portfolio.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_backtest.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='sim_margin.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='ml_wide.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_bot.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_history.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+/tmp/r/test_exits.py:74: ResourceWarning: unclosed file <_io.TextIOWrapper name='astra_db.py' mode='r' encoding='utf-8'>
+ResourceWarning: Enable tracemalloc to get the object allocation traceback
+test_original_regime_command_is_untouched (test_exits.Commands.test_original_regime_command_is_untouched) ... ok
+test_break_even_turns_a_full_loss_into_about_nothing (test_exits.Methods.test_break_even_turns_a_full_loss_into_about_nothing) ... ok
+test_later_bars_do_not_change_a_finished_exit (test_exits.Methods.test_later_bars_do_not_change_a_finished_exit) ... ok
+test_partial_books_half_at_one_r (test_exits.Methods.test_partial_books_half_at_one_r) ... ok
+test_reversal_and_time_exits_act_at_the_next_open (test_exits.Methods.test_reversal_and_time_exits_act_at_the_next_open) ... ok
+test_stop_comes_before_target_in_one_bar (test_exits.Methods.test_stop_comes_before_target_in_one_bar) ... ok
+test_trail_removes_the_target_and_never_lowers_the_stop (test_exits.Methods.test_trail_removes_the_target_and_never_lowers_the_stop) ... ok
+test_records_without_touching_the_position (test_exits.Shadow.test_records_without_touching_the_position) ... ok
+test_every_command_in_help_answers_in_demo_and_simulation (test_integration.EveryCommand.test_every_command_in_help_answers_in_demo_and_simulation) ... ok
+test_only_changes_and_the_newest_are_kept (test_integration.RecordGrowth.test_only_changes_and_the_newest_are_kept) ... ok
+test_backup_and_restore_plain_and_compressed (test_integration.Recovery.test_backup_and_restore_plain_and_compressed) ... ok
+test_damaged_compressed_backup_starts_stopped (test_integration.Recovery.test_damaged_compressed_backup_starts_stopped) ... ok
+test_old_database_keeps_its_trades_and_gains_new_tables (test_integration.Upgrade.test_old_database_keeps_its_trades_and_gains_new_tables) ... ok
+test_bot_never_imports_the_simulators_and_they_reach_nothing (test_leverage.Isolation.test_bot_never_imports_the_simulators_and_they_reach_nothing) ... ok
+test_forced_sale_before_the_money_is_gone (test_leverage.Margin.test_forced_sale_before_the_money_is_gone) ... ok
+test_interest_is_charged_on_borrowed_money_only (test_leverage.Margin.test_interest_is_charged_on_borrowed_money_only) ... ok
+test_leverage_multiplies_gains_and_losses (test_leverage.Margin.test_leverage_multiplies_gains_and_losses) ... ok
+test_funding_is_paid_each_full_eight_hours (test_leverage.Perp.test_funding_is_paid_each_full_eight_hours) ... ok
+test_liquidation_loses_the_whole_margin (test_leverage.Perp.test_liquidation_loses_the_whole_margin) ... ok
+test_scores_once_and_changes_nothing_else (test_ml.Advisory.test_scores_once_and_changes_nothing_else) ... ok
+test_trading_modules_never_read_predictions (test_ml.Advisory.test_trading_modules_never_read_predictions) ... ok
+test_logistic_arithmetic (test_ml.Features.test_logistic_arithmetic) ... ok
+test_missing_model_file_is_harmless (test_ml.Features.test_missing_model_file_is_harmless) ... ok
+test_missing_or_stale_data_gives_no_score (test_ml.Features.test_missing_or_stale_data_gives_no_score) ... ok
+test_nothing_after_the_signal_is_used (test_ml.Features.test_nothing_after_the_signal_is_used) ... ok
+test_shipped_models_match_the_features (test_ml.Features.test_shipped_models_match_the_features) ... ok
+test_correlation_limit_is_off_by_default (test_portfolio.Limits.test_correlation_limit_is_off_by_default) ... ok
+test_drawdown_stop_ends_entries (test_portfolio.Limits.test_drawdown_stop_ends_entries) ... ok
+test_exposure_is_capped (test_portfolio.Limits.test_exposure_is_capped) ... ok
+test_loss_pause_applies (test_portfolio.Limits.test_loss_pause_applies) ... ok
+test_max_open_trades_and_cash (test_portfolio.Limits.test_max_open_trades_and_cash) ... ok
+test_risk_per_trade_is_what_is_lost_at_the_stop (test_portfolio.Limits.test_risk_per_trade_is_what_is_lost_at_the_stop) ... ok
+test_shared_limit_function (test_portfolio.Limits.test_shared_limit_function) ... ok
+test_report_and_csv (test_portfolio.PortfolioCommand.test_report_and_csv) ... ok
+test_signals_never_see_the_entry_bar (test_portfolio.Signals.test_signals_never_see_the_entry_bar) ... ok
+test_returns_to_bybit (test_protection.Fallback.test_returns_to_bybit) ... ok
+test_lagging_fill_list_uses_the_finished_order_total (test_protection.PartialSells.test_lagging_fill_list_uses_the_finished_order_total) ... ok
+test_late_confirmation_is_booked_once (test_protection.PartialSells.test_late_confirmation_is_booked_once) ... ok
+test_remainder_stays_open (test_protection.PartialSells.test_remainder_stays_open) ... ok
+test_two_sells_count_as_one_trade_and_money_adds_up (test_protection.PartialSells.test_two_sells_count_as_one_trade_and_money_adds_up) ... ok
+test_unfinished_partial_fill_is_not_booked (test_protection.PartialSells.test_unfinished_partial_fill_is_not_booked) ... ok
+test_failed_balance_read_does_not_halt (test_protection.Protection.test_failed_balance_read_does_not_halt) ... scan problem BTC/USDT: timeout
+test_one_failing_exit_does_not_block_another (test_protection.Protection.test_one_failing_exit_does_not_block_another) ... exit check failed BTC/USDT:
+test_unwatched_coin_is_still_protected (test_protection.Protection.test_unwatched_coin_is_still_protected) ... ok
+test_failed_restore_starts_stopped_and_keeps_old_backup (test_protection.SurvivingRestarts.test_failed_restore_starts_stopped_and_keeps_old_backup) ... ok
+test_stop_is_backed_up (test_protection.SurvivingRestarts.test_stop_is_backed_up) ... ok
+test_api_failure_halfway_through_pages_stores_nothing (test_recovery.Checkpoint.test_api_failure_halfway_through_pages_stores_nothing) ... ok
+test_crash_during_pagination_leaves_checkpoint_alone (test_recovery.Checkpoint.test_crash_during_pagination_leaves_checkpoint_alone) ... ok
+test_database_failure_before_checkpoint_rolls_everything_back (test_recovery.Checkpoint.test_database_failure_before_checkpoint_rolls_everything_back) ... ok
+test_persists_across_restart_with_overlap (test_recovery.Checkpoint.test_persists_across_restart_with_overlap) ... ok
+test_a_repeating_cursor_is_an_error_not_a_short_list (test_recovery.Pagination.test_a_repeating_cursor_is_an_error_not_a_short_list) ... ok
+test_volumes (test_recovery.Pagination.test_volumes) ... ok
+test_windows_beyond_seven_days (test_recovery.Pagination.test_windows_beyond_seven_days) ... ok
+test_delayed_execution_details_are_pending_then_recovered (test_recovery.Records.test_delayed_execution_details_are_pending_then_recovered) ... ok
+test_offline_fill_of_a_recorded_order_is_added_once (test_recovery.Records.test_offline_fill_of_a_recorded_order_is_added_once) ... ok
+test_older_summary_row_is_not_duplicated (test_recovery.Records.test_older_summary_row_is_not_duplicated) ... ok
+test_pending_entry_is_settled_after_it_leaves_the_window (test_recovery.Records.test_pending_entry_is_settled_after_it_leaves_the_window) ... ok
+test_report_command_shows_the_four_groups_and_buys_nothing (test_recovery.Records.test_report_command_shows_the_four_groups_and_buys_nothing) ... ok
+test_unknown_and_missing_order_ids_are_reported_never_adopted (test_recovery.Records.test_unknown_and_missing_order_ids_are_reported_never_adopted) ... ok
+test_saved_but_never_reached_bybit (test_recovery.RestartAtEveryOrderState.test_saved_but_never_reached_bybit) ... ok
+test_sent_filled_and_reply_lost_or_not_recorded (test_recovery.RestartAtEveryOrderState.test_sent_filled_and_reply_lost_or_not_recorded) ... ok
+test_bad_or_non_bybit_data_records_nothing (test_regime.Monitoring.test_bad_or_non_bybit_data_records_nothing) ... ok
+test_it_cannot_place_orders_and_does_not_touch_trades (test_regime.Monitoring.test_it_cannot_place_orders_and_does_not_touch_trades) ... ok
+test_nothing_before_the_forward_date_counts (test_regime.Monitoring.test_nothing_before_the_forward_date_counts) ... ok
+test_records_and_closes_signals (test_regime.Monitoring.test_records_and_closes_signals) ... ok
+test_restarts_and_repeats_give_the_same_record (test_regime.Monitoring.test_restarts_and_repeats_give_the_same_record) ... ok
+test_switch_off (test_regime.Monitoring.test_switch_off) ... ok
+test_confirmation_reduces_switching (test_regime.Regimes.test_confirmation_reduces_switching) ... ok
+test_conflicting_timeframes (test_regime.Regimes.test_conflicting_timeframes) ... ok
+test_later_bars_never_change_earlier_labels (test_regime.Regimes.test_later_bars_never_change_earlier_labels) ... ok
+test_market_breadth_labels_and_missing_coins (test_regime.Regimes.test_market_breadth_labels_and_missing_coins) ... ok
+test_only_closed_higher_bars_are_used (test_regime.Regimes.test_only_closed_higher_bars_are_used) ... ok
+test_shock_warning_is_immediate_and_gap_is_flagged (test_regime.Regimes.test_shock_warning_is_immediate_and_gap_is_flagged) ... ok
+test_trends_and_short_history (test_regime.Regimes.test_trends_and_short_history) ... ok
+test_a_failing_strategy_is_reported_not_swallowed_silently (test_research.Commands.test_a_failing_strategy_is_reported_not_swallowed_silently) ... backtest failed:
+test_backtest_needs_data_then_reports_and_sends_the_trades (test_research.Commands.test_backtest_needs_data_then_reports_and_sends_the_trades) ... ok
+test_data_load_status_and_busy_guard (test_research.Commands.test_data_load_status_and_busy_guard) ... ok
+test_report_states_what_was_really_covered (test_research.Commands.test_report_states_what_was_really_covered) ... ok
+test_impossible_candles_are_refused_and_holes_are_repaired (test_research.DataQuality.test_impossible_candles_are_refused_and_holes_are_repaired) ... ok
+test_blind_entry_yardstick_has_an_edge_in_a_rising_market_and_not_in_a_falling_one (test_research.Engine.test_blind_entry_yardstick_has_an_edge_in_a_rising_market_and_not_in_a_falling_one) ... ok
+test_one_position_at_a_time_and_open_trade_at_the_end_is_valued_at_the_last_close (test_research.Engine.test_one_position_at_a_time_and_open_trade_at_the_end_is_valued_at_the_last_close) ... ok
+test_stop_hit_loses_about_one_r_plus_costs (test_research.Engine.test_stop_hit_loses_about_one_r_plus_costs) ... ok
+test_stop_wins_when_one_bar_touches_both (test_research.Engine.test_stop_wins_when_one_bar_touches_both) ... ok
+test_strategy_only_ever_sees_closed_candles_and_complete_4h_bars (test_research.Engine.test_strategy_only_ever_sees_closed_candles_and_complete_4h_bars) ... ok
+test_summary_statistics (test_research.Engine.test_summary_statistics) ... ok
+test_target_hit_pays_the_exact_net_r_and_exits_only_on_later_bars (test_research.Engine.test_target_hit_pays_the_exact_net_r_and_exits_only_on_later_bars) ... ok
+test_a_failing_strategy_is_reported_not_swallowed_silently (test_research.ExportCommand.test_a_failing_strategy_is_reported_not_swallowed_silently) ... backtest failed:
+test_backtest_needs_data_then_reports_and_sends_the_trades (test_research.ExportCommand.test_backtest_needs_data_then_reports_and_sends_the_trades) ... ok
+test_data_load_status_and_busy_guard (test_research.ExportCommand.test_data_load_status_and_busy_guard) ... ok
+test_export_sends_one_csv_per_coin (test_research.ExportCommand.test_export_sends_one_csv_per_coin) ... ok
+test_report_states_what_was_really_covered (test_research.ExportCommand.test_report_states_what_was_really_covered) ... ok
+test_a_young_market_loads_only_what_exists (test_research.HistoryLoader.test_a_young_market_loads_only_what_exists) ... ok
+test_pages_through_history_and_excludes_the_unfinished_candle (test_research.HistoryLoader.test_pages_through_history_and_excludes_the_unfinished_candle) ... ok
+test_resumes_extends_forward_and_backfills (test_research.HistoryLoader.test_resumes_extends_forward_and_backfills) ... ok
+test_nothing_is_silently_replaced (test_research.Periods.test_nothing_is_silently_replaced) ... ok
+test_entry_is_the_next_open_with_levels_moved_along (test_research.Realism.test_entry_is_the_next_open_with_levels_moved_along) ... ok
+test_gap_through_the_stop_fills_at_the_open (test_research.Realism.test_gap_through_the_stop_fills_at_the_open) ... ok
+test_no_entry_across_a_data_gap (test_research.Realism.test_no_entry_across_a_data_gap) ... ok
+test_gate_all_wraps_every_strategy (test_research.RegimeGate.test_gate_all_wraps_every_strategy) ... ok
+test_only_accepted_signals_are_touched_and_unknown_regimes_are_refused (test_research.RegimeGate.test_only_accepted_signals_are_touched_and_unknown_regimes_are_refused) ... ok
+test_parse (test_research.RegimeGate.test_parse) ... ok
+test_settings_can_be_changed_switched_off_and_bad_input_changes_nothing (test_research.RegimeGate.test_settings_can_be_changed_switched_off_and_bad_input_changes_nothing) ... ok
+test_signal_is_refused_outside_the_allowed_regime_with_a_reason (test_research.RegimeGate.test_signal_is_refused_outside_the_allowed_regime_with_a_reason) ... ok
+test_W1_duplicate_and_out_of_order_fills_are_stored_once (test_step3_defects.AlreadyWorks.test_W1_duplicate_and_out_of_order_fills_are_stored_once) ... ok
+test_W2_lost_reply_is_looked_up_not_resent (test_step3_defects.AlreadyWorks.test_W2_lost_reply_is_looked_up_not_resent) ... ok
+test_D4_partial_exchange_sale_is_not_booked_twice_after_a_crash (test_step3_defects.Crashes.test_D4_partial_exchange_sale_is_not_booked_twice_after_a_crash) ... ok
+test_D5_buy_fills_are_stored_after_a_crash_behind_the_trade_row (test_step3_defects.Crashes.test_D5_buy_fills_are_stored_after_a_crash_behind_the_trade_row) ... ok
+test_D6_sell_fills_are_stored_after_a_crash_behind_the_trade_row (test_step3_defects.Crashes.test_D6_sell_fills_are_stored_after_a_crash_behind_the_trade_row) ... ok
+test_D1_one_order_with_120_fills_is_read_completely (test_step3_defects.History.test_D1_one_order_with_120_fills_is_read_completely) ... ok
+test_D2_250_fills_across_a_three_day_outage_are_all_seen (test_step3_defects.History.test_D2_250_fills_across_a_three_day_outage_are_all_seen) ... ok
+test_D3_sixty_open_orders_are_all_listed (test_step3_defects.History.test_D3_sixty_open_orders_are_all_listed) ... ok
+test_D7_stored_fill_ids_are_exchange_ids (test_step3_defects.SummaryFallback.test_D7_stored_fill_ids_are_exchange_ids) ... ok
+test_score_is_called_uncalibrated_and_failure_is_disclosed (test_step6.R1Presentation.test_score_is_called_uncalibrated_and_failure_is_disclosed) ... ok
+test_in_sample_and_backfilled_predictions_do_not_count (test_step6.R2Eligibility.test_in_sample_and_backfilled_predictions_do_not_count) ... ok
+test_failure_alerts_once_then_recovery_once (test_step6.R3Monitoring.test_failure_alerts_once_then_recovery_once) ... monitor signals failed
+test_stall_alerts_once (test_step6.R3Monitoring.test_stall_alerts_once) ... ok
+test_every_eligible_signal_is_scored_or_explained (test_step6.R4Ledger.test_every_eligible_signal_is_scored_or_explained) ... ok
+test_changed_corrupt_and_missing_models_are_refused_and_named (test_step6.R5Integrity.test_changed_corrupt_and_missing_models_are_refused_and_named) ... ok
+test_partial_sales_are_part_of_the_result (test_step6.R6WholePositions.test_partial_sales_are_part_of_the_result) ... ok
+test_a_real_scan_with_buys_off_yields_a_paper_evaluation_and_no_order (test_step6.R7FromTheBot.test_a_real_scan_with_buys_off_yields_a_paper_evaluation_and_no_order) ... ok
+test_a_late_signal_is_never_scored_as_forward (test_step6.R7Shadow.test_a_late_signal_is_never_scored_as_forward) ... ok
+test_new_recorded_signal_is_scored_before_its_outcome_and_followed (test_step6.R7Shadow.test_new_recorded_signal_is_scored_before_its_outcome_and_followed) ... ok
+test_the_first_reason_is_kept_when_a_signal_becomes_too_late (test_step6.R7Shadow.test_the_first_reason_is_kept_when_a_signal_becomes_too_late) ... ok
+Ran 393 tests in 31.007s
+OK

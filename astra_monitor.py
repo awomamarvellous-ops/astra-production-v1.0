@@ -27,6 +27,7 @@ CANDIDATES = {"tsmom": "1d", "squeeze": "4h", "vol_breakout": "4h"}
 MAX_BARS = {"tsmom": 10 ** 9, "squeeze": 120, "vol_breakout": 120}
 WARMUP, TRAIL, EQUITY = 200, 3.0, 10_000.0
 EVERY = 1800
+STALL = 2 * EVERY + 900           # seconds without one successful pass before an alert
 FRAMES = ("1h", "4h", "1d")
 
 
@@ -95,6 +96,7 @@ class Monitor:
     def __init__(self, client=None, start=FORWARD_START, background=True):
         self.client, self.start, self.background = client or MultiSourceClient(), start, background
         self.thread, self.ready, self.last, self.note = None, None, 0.0, "not run yet"
+        self.clock, self.succeeded = time.time, None
 
     # ---------- data ----------
     def _fetch(self, symbols):
@@ -113,28 +115,69 @@ class Monitor:
     def step(self, bot):
         """Called from the bot's loop after position protection. Returns quickly."""
         if get_state(bot.conn, "research_monitor", "on") != "on":
+            self.succeeded = None
+            set_state(bot.conn, "monitor_alert", "")
             return
+        if self.succeeded is None:
+            self.succeeded = self.clock()                  # the stall clock starts with the process
         if self.ready is not None:
             data, failed, now = self.ready
             self.ready = None
-            new = self.process(bot.conn, data, bot.s.risk, now)
-            self.shadow_exits(bot.conn, data, bot.env, now)
-            astra_ml.score_new(bot.conn, data, bot.env, now)
-            self.note = "%s UTC: %d coins read%s" % (time.strftime("%Y-%m-%d %H:%M", time.gmtime(now / 1000)), len(data),
-                                                     ", skipped " + ", ".join(failed) if failed else "")
-            if new:
-                bot.backup_now("research signals")
+            self._work(bot, data, failed, now)
         elif time.time() - self.last >= EVERY and not (self.thread and self.thread.is_alive()):
             self.last = time.time()
+            astra_ml.ensure(bot.conn)
             still_open = [r[0] for r in bot.conn.execute(
                 "SELECT symbol FROM research_signals WHERE status='open' UNION SELECT symbol FROM trades WHERE status='open' "
-                "UNION SELECT symbol FROM exit_shadow WHERE status='open'")]
+                "UNION SELECT symbol FROM exit_shadow WHERE status='open' "
+                "UNION SELECT symbol FROM ml_shadow WHERE status IN ('pending','open')")]
             symbols = list(dict.fromkeys(["BTC/USDT"] + bot.watchlist() + still_open))
             if self.background:
                 self.thread = threading.Thread(target=self._fetch, args=(symbols,), daemon=True)
                 self.thread.start()
             else:
                 self._fetch(symbols)
+        if self.clock() - self.succeeded > STALL:
+            self._problem(bot, "STALLED", "no successful pass for %d minutes" % ((self.clock() - self.succeeded) // 60))
+
+    def _work(self, bot, data, failed, now):
+        """Each job runs on its own, so one failure does not silently drop the others."""
+        errors, new = [], 0
+        jobs = (("signals", lambda: self.process(bot.conn, data, bot.s.risk, now)),
+                ("exit records", lambda: self.shadow_exits(bot.conn, data, bot.env, now)),
+                ("ML scores", lambda: astra_ml.score_new(bot.conn, data, bot.env, now)),
+                ("ML paper signals", lambda: astra_ml.shadow_step(bot.conn, data, now)))
+        for name, job in jobs:
+            try:
+                result = job()
+                new = result if name == "signals" else new
+            except Exception as exc:
+                log.error("monitor %s failed", name, exc_info=True)
+                errors.append("%s: %s" % (name, str(exc)[:80]))
+        problems = astra_ml.check_models()[1]
+        errors += ["ML %s %s" % kv for kv in sorted(problems.items())]
+        if not data:
+            errors.append("no market data for any coin")
+        self.note = "%s UTC: %d coins read%s%s" % (time.strftime("%Y-%m-%d %H:%M", time.gmtime(now / 1000)), len(data),
+                                                   ", skipped " + ", ".join(failed) if failed else "",
+                                                   ", FAILED " + "; ".join(errors) if errors else "")
+        if errors:
+            self._problem(bot, "FAILED", "; ".join(errors))
+        else:
+            self.succeeded = self.clock()
+            if get_state(bot.conn, "monitor_alert", ""):
+                set_state(bot.conn, "monitor_alert", "")
+                bot.say("✅ MONITOR RECOVERED: research and ML monitoring is working again.")
+        if new:
+            bot.backup_now("research signals")
+
+    def _problem(self, bot, kind, detail):
+        """One alert per outage, remembered across restarts."""
+        if get_state(bot.conn, "monitor_alert", ""):
+            return
+        set_state(bot.conn, "monitor_alert", kind)
+        bot.risk_event("monitor", ("%s: %s" % (kind, detail))[:200])
+        bot.say("⚠️ MONITOR %s: %s. This is research and ML only; stops and trading protection are not affected." % (kind, detail[:250]))
 
     # ---------- processing ----------
     def process(self, conn, data, risk, now_ms):

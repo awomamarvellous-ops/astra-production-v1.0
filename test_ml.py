@@ -75,11 +75,12 @@ class Advisory(unittest.TestCase):
 
     def test_trading_modules_never_read_predictions(self):
         for name in ("astra_brokers.py", "astra_risk.py", "astra_strategies.py", "astra_gate.py", "astra_portfolio.py",
-                     "astra_exits.py"):
+                     "astra_exits.py", "astra_protect.py", "astra_demotest.py", "astra_exchange.py", "astra_intents.py"):
             with open(name, encoding="utf-8") as fh:
                 text = fh.read()
             self.assertNotIn("astra_ml", text, name)
-            self.assertNotIn("ml_predictions", text, name)
+            for table in ("ml_predictions", "ml_shadow", "ml_signal_log"):
+                self.assertNotIn(table, text, name)
 
 
 if __name__ == "__main__":
