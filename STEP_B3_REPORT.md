@@ -36,4 +36,8 @@ A move over 25% (JUMP) is now a note and does not change the status.
 - Listing dates are not collected, so a real outage at the start of a range also shows UNKNOWN.
 - DISAGREES is inactive until a second source exists.
 - The 1%, 25% and 2-candle thresholds are untuned on real data.
-- Found in B2, not fixed (outside this review): backfill with --refill crashes if a stored reply has a row with an unreadable time.
+
+## Follow-up: B2 refill crash, fixed
+- Unreadable rows (bad time, empty, null, wrong shape) crashed --refill or rebuild. They are now skipped by refill and quarantined.
+- Changed: astra_store.py, astra_quality.py, test_store.py.
+- Full suite: 440 tests OK, exit 0, on Python 3.11.9 and 3.12.3.

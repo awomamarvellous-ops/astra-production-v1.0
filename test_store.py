@@ -6,6 +6,7 @@ import sqlite3
 import tempfile
 import unittest
 
+import astra_quality as q
 import astra_store as st
 
 H = 3_600_000
@@ -118,6 +119,29 @@ class Backfill(Case):
         self.assertEqual(self.rows("SELECT DISTINCT close FROM candles"), [(11.5,)])
         self.assertEqual(self.rows("SELECT COUNT(*) FROM revisions"), [(3,)])
         self.assertEqual(len(self.raw_files()), 2)
+
+
+class BrokenRows(Case):
+    def get(self, broken):
+        api = Bybit(absent={1995})
+
+        def get(params):
+            host, text = api(params)
+            reply = json.loads(text)
+            reply["result"]["list"].append(broken)
+            return host, json.dumps(reply)
+        return get, api
+
+    def test_refill_survives_and_the_row_is_quarantined(self):
+        for broken in (["junk"], [], None, {}):
+            with self.subTest(row=broken), tempfile.TemporaryDirectory() as root:
+                get, api = self.get(broken)
+                self.fill(get, hours=10, root=root)
+                self.fill(get, hours=10, root=root, refill=True)
+                self.assertEqual(api.calls[-1], (1995 * H, 1995 * H))       # only the missing hour again
+                st.rebuild(root)
+                card = q.scorecard(root, now_ms=NOW + 10)[0]
+                self.assertEqual((card["present"], card["rejected"]), (9, 1))
 
 
 class Integrity(Case):
