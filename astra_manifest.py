@@ -37,7 +37,7 @@ def fingerprint(c, table):
     return {"rows": rows, "sha256": digest.hexdigest()}
 
 
-def snapshot(conn, history_parts=()):
+def snapshot(conn, history_parts=(), rejected_parts=()):
     """A consistent copy of COMMITTED data only, with its manifest inside."""
     source = conn.execute("PRAGMA database_list").fetchone()[2]
     if not source and conn.in_transaction:
@@ -52,7 +52,8 @@ def snapshot(conn, history_parts=()):
             reader.close()
         dest.execute("PRAGMA journal_mode=DELETE")                           # one self-contained file
         manifest = {"format": 1, "app": VERSION, "created": int(time.time()), "schema": _objects(dest),
-                    "tables": {t: fingerprint(dest, t) for t in _tables(dest)}, "history": list(history_parts)}
+                    "tables": {t: fingerprint(dest, t) for t in _tables(dest)}, "history": list(history_parts),
+                    "rejected": list(rejected_parts)}     # separate key: older versions ignore it
         dest.execute("DROP TABLE IF EXISTS backup_manifest")
         dest.execute("CREATE TABLE backup_manifest(json TEXT)")
         dest.execute("INSERT INTO backup_manifest VALUES(?)", (json.dumps(manifest),))
@@ -104,13 +105,74 @@ def unpack(data):
 
 # ----- candle history -----
 def history_signature(path):
+    """SHA-256 over every stored row, identifiers included, in key order. Rejected candles are part of it."""
     if not os.path.exists(path):
         return None
-    c = sqlite3.connect(path, timeout=30)
+    from astra_history import connect_history
+    c = connect_history(path)
     try:
-        return repr(tuple(c.execute("SELECT COUNT(*), MIN(ts), MAX(ts), TOTAL(close), TOTAL(volume) FROM bars").fetchone()))
+        digest = hashlib.sha256()
+        for table, order in (("bars", "symbol, ts"), ("bars_rejected", "symbol, ts, origin, values_json")):
+            digest.update(table.encode() + b"\n")
+            for row in c.execute("SELECT * FROM %s ORDER BY %s" % (table, order)):
+                digest.update(json.dumps(list(row)).encode() + b"\n")
+        return digest.hexdigest()
     finally:
         c.close()
+
+
+def rejected_chunks(path):
+    """[(name, json lines, rows)] for the rejected candles, which cannot be downloaded again."""
+    from astra_history import connect_history
+    c = connect_history(path)
+    try:
+        cur = c.execute("SELECT * FROM bars_rejected ORDER BY seen_at, symbol, ts, origin, values_json")
+        out = []
+        while True:
+            rows = cur.fetchmany(CHUNK_ROWS)
+            if not rows:
+                return out
+            text = "".join(json.dumps(list(r)) + "\n" for r in rows).encode()
+            out.append(("rejected-%d" % (len(out) + 1), text, len(rows)))
+    finally:
+        c.close()
+
+
+def _part_rows(api, part):
+    text = unpack(api.download_file(part["file_id"]))
+    if hashlib.sha256(text).hexdigest() != part["sha256"]:
+        raise ExchangeError("history part %s is damaged" % part["name"])
+    rows = [json.loads(line) for line in io.BytesIO(text)]
+    if len(rows) != part["rows"]:
+        raise ExchangeError("history part %s is incomplete" % part["name"])
+    return rows
+
+
+def _mark(parts):
+    return json.dumps(sorted(p["sha256"] for p in parts))
+
+
+def set_mark(h, parts):
+    """Records, inside history.db, which backed-up rejected parts this file already contains."""
+    h.execute("CREATE TABLE IF NOT EXISTS rejected_mark(parts TEXT)")
+    h.execute("DELETE FROM rejected_mark")
+    h.execute("INSERT INTO rejected_mark VALUES(?)", (_mark(parts),))
+    h.commit()
+
+
+def merge_rejected(api, parts, path):
+    """A history file that does not hold the backed-up rejected candles gets them back before anything replaces them."""
+    from astra_history import connect_history
+    h = connect_history(path)
+    try:
+        h.execute("CREATE TABLE IF NOT EXISTS rejected_mark(parts TEXT)")
+        row = h.execute("SELECT parts FROM rejected_mark").fetchone()
+        if parts and (row is None or row[0] != _mark(parts)):
+            for p in parts:
+                h.executemany("INSERT OR IGNORE INTO bars_rejected VALUES(?,?,?,?,?)", _part_rows(api, p))
+            set_mark(h, parts)
+    finally:
+        h.close()
 
 
 def history_chunks(path):
@@ -135,7 +197,7 @@ def history_chunks(path):
         c.close()
 
 
-def rebuild_history(api, parts, target):
+def rebuild_history(api, parts, target, rejected=()):
     """Download every part, check it, and only then put the file in place. Returns the number of candles."""
     from astra_history import connect_history
     folder = tempfile.mkdtemp(dir=os.path.dirname(target) or ".")
@@ -143,14 +205,12 @@ def rebuild_history(api, parts, target):
     h, total = connect_history(tmp), 0
     try:
         for p in parts:
-            text = unpack(api.download_file(p["file_id"]))
-            if hashlib.sha256(text).hexdigest() != p["sha256"]:
-                raise ExchangeError("history part %s is damaged" % p["name"])
-            rows = [json.loads(line) for line in io.BytesIO(text)]
-            if len(rows) != p["rows"]:
-                raise ExchangeError("history part %s is incomplete" % p["name"])
+            rows = _part_rows(api, p)
             h.executemany("INSERT INTO bars VALUES(?,?,?,?,?,?,?)", rows)
             total += len(rows)
+        for p in rejected:
+            h.executemany("INSERT INTO bars_rejected VALUES(?,?,?,?,?)", _part_rows(api, p))
+        set_mark(h, rejected)
         h.commit()
         h.execute("PRAGMA journal_mode=DELETE")
         h.close()
@@ -206,11 +266,13 @@ def check_latest(api, chat_id):
                                     "ledger entries" % (one("SELECT COUNT(*) FROM trades WHERE status='open'"),
                                                         one("SELECT COUNT(*) FROM protection WHERE status='live'"), unbalanced))
             db.close()
-            if m["history"]:
+            rejected = m.get("rejected", [])
+            if m["history"] or rejected:
                 target = os.path.join(folder, "history.db")
                 try:
-                    n = rebuild_history(api, m["history"], target)
-                    result(True, "candle history: %d parts restored, %d candles" % (len(m["history"]), n))
+                    n = rebuild_history(api, m["history"], target, rejected)
+                    result(True, "candle history: %d parts restored, %d candles, %d rejected candles" % (
+                        len(m["history"]) + len(rejected), n, sum(p["rows"] for p in rejected)))
                 except ExchangeError as exc:
                     result(False, "candle history: %s" % exc)
             else:

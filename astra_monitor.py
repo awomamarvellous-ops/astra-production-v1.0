@@ -17,7 +17,7 @@ import astra_exits as ex
 import astra_ml
 import astra_regime as rg
 from astra_db import get_state, set_state
-from astra_market import MultiSourceClient
+from astra_market import BYBIT_SOURCES, MultiSourceClient
 from astra_risk import cap_size, check_limits, position_size
 
 log = logging.getLogger("astra")
@@ -103,11 +103,15 @@ class Monitor:
         data, failed, now = {}, [], int(time.time() * 1000)
         for sym in symbols:
             try:
-                frames = {tf: self.client.get_candles(sym, tf, 1000) for tf in FRAMES}
-                if getattr(self.client, "source", "bybit") != "bybit":
-                    failed.append(sym + " (not Bybit data)")
-                    continue
-                data[sym] = frames
+                frames = {}
+                for tf in FRAMES:
+                    rows = self.client.get_candles(sym, tf, 1000)
+                    if getattr(self.client, "source", "bybit") not in BYBIT_SOURCES:     # checked per timeframe
+                        failed.append(sym + " (not Bybit data)")
+                        break
+                    frames[tf] = rows
+                else:
+                    data[sym] = frames
             except Exception as exc:                       # research must never disturb trading
                 failed.append("%s (%s)" % (sym, str(exc)[:60]))
         self.ready = (data, failed, now)

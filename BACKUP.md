@@ -4,6 +4,7 @@
 - **Records**: a snapshot of committed data with a manifest (schema, row counts, checksums), pinned in your chat. Every
   3 hours, after trades, and on /backup. The previous copy is kept as well.
 - **Candle history**: files named astra-history-YEAR, uploaded only when history changes. Do not delete them from the chat.
+- **Rejected candles**: files named astra-rejected-N, restored with the history. Keep them too (v1.23.0).
 - **Not saved**: environment variables (your keys). Keep them yourself.
 
 ## /backupcheck

@@ -70,10 +70,13 @@ def cmd_data(bot, args, get=None):
             return "No history yet. Send /data load 180 to download 180 days of hourly candles from Bybit (free and public)."
         out = ["🗄 Stored hourly candles (Bybit spot, closed candles only)"]
         conn = hist.connect_history(path)
+        rejected = hist.rejected_counts(conn)
         for r in rows:
             gaps = hist.count_gaps(hist.load_candles(conn, r["symbol"]))
             out.append("%s: %d bars, %s to %s%s" % (r["symbol"], r["n"], _day(r["first"]), _day(r["last"]),
                                                     (", %d missing hours" % gaps) if gaps else ""))
+        if rejected:
+            out.append("Rejected bad candles kept aside: " + ", ".join("%s %d" % kv for kv in sorted(rejected.items())))
         out.append("This file is separate from Astra's records and is not part of the Telegram backup. Send /data load 180 to extend it.")
         return "\n".join(out)
     if sub == "load":

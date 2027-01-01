@@ -12,7 +12,7 @@ import astra_manifest as manifest
 
 from astra_db import get_state, set_state
 from astra_exchange import ExchangeError
-from astra_history import history_path
+from astra_history import connect_history, history_path
 
 log = logging.getLogger("astra")
 COMPRESS_ABOVE = 8_000_000       # Telegram bots can only download 20 MB, so large databases are compressed
@@ -21,8 +21,8 @@ RESTORE_LIMIT = manifest.RESTORE_LIMIT
 REQUIRED_TABLES = {"signals", "trades", "equity_snapshots", "runtime_state"}
 
 
-def snapshot_bytes(conn, history_parts=()):
-    return manifest.snapshot(conn, history_parts)
+def snapshot_bytes(conn, history_parts=(), rejected_parts=()):
+    return manifest.snapshot(conn, history_parts, rejected_parts)
 
 
 def valid_db_bytes(data):
@@ -79,9 +79,10 @@ class BackupManager:
             self.restored_msg_id = pinned.get("message_id")
             note = "restored from your pinned Telegram backup" + (" (verified)" if info else " (older format, not verifiable)")
             target = history_path(db_path)
-            if info and info["history"] and not os.path.exists(target):
+            rejected = (info or {}).get("rejected", [])
+            if info and (info["history"] or rejected) and not os.path.exists(target):
                 try:
-                    note += "; %d candles of history restored" % manifest.rebuild_history(self.api, info["history"], target)
+                    note += "; %d candles of history restored" % manifest.rebuild_history(self.api, info["history"], target, rejected)
                 except (ExchangeError, OSError) as exc:
                     note += "; candle history NOT restored (%s) - use /data load" % exc
             return note
@@ -105,18 +106,21 @@ class BackupManager:
         return self.last_ok is None or time.time() - self.last_ok >= every
 
     def _history(self, conn):
-        """Upload the history parts that changed. Returns (parts for the manifest, problem)."""
+        """Upload the history parts that changed. Returns (bar parts, rejected parts, problem)."""
         stored = json.loads(get_state(conn, "history_parts", "[]") or "[]")
+        kept = json.loads(get_state(conn, "rejected_parts", "[]") or "[]")
         source = conn.execute("PRAGMA database_list").fetchone()[2]
         if not source:
-            return stored, ""
+            return stored, kept, ""
         path = history_path(source)
         signature = manifest.history_signature(path)
         if signature is None or signature == get_state(conn, "history_signature", ""):
-            return stored, ""
-        old, parts = {p["name"]: p for p in stored}, []
-        try:
-            for name, text, rows in manifest.history_chunks(path):
+            return stored, kept, ""
+        old = {p["name"]: p for p in stored + kept}
+
+        def upload(chunks):
+            parts = []
+            for name, text, rows in chunks:
                 sha = hashlib.sha256(text).hexdigest()
                 if old.get(name, {}).get("sha256") != sha:
                     packed = gzip.compress(text, 6, mtime=0)
@@ -125,11 +129,22 @@ class BackupManager:
                     msg = self.api.send_document(self.chat_id, "astra-%s.gz" % name, packed, "ASTRA candle history - keep")
                     old[name] = {"name": name, "sha256": sha, "rows": rows, "file_id": msg["document"]["file_id"]}
                 parts.append(old[name])
+            return parts
+
+        try:
+            manifest.merge_rejected(self.api, kept, path)
+            signature = manifest.history_signature(path)
+            parts = upload(manifest.history_chunks(path))
+            rejected = upload(manifest.rejected_chunks(path))
         except (ExchangeError, KeyError) as exc:
-            return stored, "candle history not backed up: %s" % exc     # the last complete set stays in use
+            return stored, kept, "candle history not backed up: %s" % exc     # the last complete set stays in use
+        h = connect_history(path)
+        manifest.set_mark(h, rejected)
+        h.close()
         set_state(conn, "history_parts", json.dumps(parts))
+        set_state(conn, "rejected_parts", json.dumps(rejected))
         set_state(conn, "history_signature", signature)
-        return parts, ""
+        return parts, rejected, ""
 
     def backup(self, conn, reason="scheduled"):
         if not self.enabled:
@@ -139,8 +154,8 @@ class BackupManager:
             self.last_error = "backups are held after a failed restore; /resume releases them"
             return False
         try:
-            parts, problem = self._history(conn)
-            data = snapshot_bytes(conn, parts)
+            parts, rejected, problem = self._history(conn)
+            data = snapshot_bytes(conn, parts, rejected)
             name = "astra-backup-%s.db" % time.strftime("%Y%m%d-%H%M", time.gmtime())
             if len(data) > COMPRESS_ABOVE:
                 data, name = gzip.compress(data, 6), name + ".gz"

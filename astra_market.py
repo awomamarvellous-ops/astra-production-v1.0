@@ -14,6 +14,7 @@ SOURCES = [
     ("bybit-alt", "https://api.bytick.com"),
     ("binance", "https://data-api.binance.vision"),
 ]
+BYBIT_SOURCES = ("bybit", "bybit-alt")   # two hosts of the same exchange
 
 
 def _get(url, params, timeout=8):
