@@ -1,6 +1,7 @@
 """Layer 8: the Telegram control panel, the trading loop, alerts and safety monitors."""
 import json
 import secrets
+import astra_b2check
 import astra_intents as intents
 import astra_ml
 import astra_monitor
@@ -75,6 +76,7 @@ HELP = (
     "/data export - send the stored candles as a zip for offline research\n"
     "/data load 180 - download free hourly history from Bybit (/data shows what is stored)\n"
     "/backtest 120 - replay every strategy on that history with real fees and slippage\n"
+    "/bybitcheck - test the candle download from Bybit (public data only, no orders)\n"
     "/screen - best Bybit spot markets by turnover and spread (Bybit data only)\n"
     "/shadow add HYPE | remove | list - watch a coin without ever trading it\n"
     "/portfolio [days|all|FROM TO] - backtest the whole account under the live limits\n"
@@ -579,6 +581,7 @@ class Bot:
             "/gate": self.cmd_gate, "/ask": self.cmd_ask, "/llm": self.cmd_llm, "/data": lambda a: astra_research.cmd_data(self, a), "/backtest": lambda a: astra_research.cmd_backtest(self, a),
             "/portfolio": lambda a: astra_research.cmd_portfolio(self, a),
             "/conditions": self.cmd_conditions, "/research": self.cmd_research, "/exits": self.cmd_exits, "/ml": self.cmd_ml, "/code": self.cmd_code, "/protect": self.cmd_protect, "/recovery": self.cmd_recovery, "/demotest": lambda a: self.demotest.command(a),
+            "/bybitcheck": lambda a: astra_b2check.command(self),
             "/screen": self.cmd_screen, "/shadow": self.cmd_shadow, "/coin": self.cmd_coin,
             "/execution": self.cmd_execution, "/incidents": self.cmd_incidents,
             "/confirmaccount": self.cmd_confirmaccount,
