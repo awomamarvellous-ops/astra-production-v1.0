@@ -14,6 +14,7 @@ import shutil
 import sys
 import zipfile
 
+import astra_collect as col
 import astra_dataset as ds
 import astra_store as st
 
@@ -53,10 +54,11 @@ def _datasets(root):
 
 def _files(root):
     """Relative paths that cannot be rebuilt: listed raw replies, the manifest and finished datasets."""
-    names = [e["path"] for e in st._entries(root)[0]] + [st.MANIFEST]
+    names = [e["path"] for e in st._entries(root)[0]]
+    names += [st.MANIFEST] if os.path.exists(os.path.join(root, st.MANIFEST)) else []
     for d in _datasets(root):
         names += ["datasets/%s/%s" % (d, f) for f in ("features.jsonl", "labels.jsonl", "manifest.json")]
-    return names
+    return names + col.files(root)
 
 
 def _zip(chosen):
@@ -73,6 +75,9 @@ def backup(root, dest, part_bytes=PART_BYTES):
         problems = ds.verify(os.path.join(root, "datasets", d))
         if problems:
             raise st.StoreError("dataset %s is damaged: %s" % (d, "; ".join(problems)))
+    problems = col.verify(root)
+    if problems:
+        raise st.StoreError("live data is damaged: " + "; ".join(problems[:5]))
     database = st.rebuild(root)                                     # verifies the raw files
     os.makedirs(dest, exist_ok=True)
     index = _index(dest) if os.path.exists(os.path.join(dest, INDEX)) else {"parts": []}
@@ -136,6 +141,8 @@ def restore(dest, target):
                     _write(os.path.join(tmp, name), data)
         if st.rebuild(tmp) != index["database"]:
             raise st.StoreError("the rebuilt database does not match the backed-up one")
+        if col.verify(tmp):
+            raise st.StoreError("restored live data failed verification")
         for d in _datasets(tmp):
             if ds.verify(os.path.join(tmp, "datasets", d)):
                 raise st.StoreError("restored dataset %s failed verification" % d)
