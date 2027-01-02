@@ -29,7 +29,7 @@ def _month(ms):
 def _time(row):
     try:
         return int(row[0])
-    except (ValueError, TypeError, IndexError):
+    except (ValueError, TypeError, IndexError, KeyError):
         return None
 
 

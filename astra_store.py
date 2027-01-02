@@ -137,7 +137,11 @@ def backfill(root, symbol, interval, bars, get=bybit_get, now_ms=lambda: int(tim
             if refill:                                  # only candles actually received count as done
                 with gzip.open(os.path.join(root, e["path"]), "rt") as fh:
                     body = json.loads(json.load(fh)["body"])
-                done.update(int(r[0]) for r in body["result"]["list"])
+                for r in body["result"]["list"]:
+                    try:
+                        done.add(int(r[0]))
+                    except (ValueError, TypeError, IndexError, KeyError):
+                        pass                        # no readable time: rebuild quarantines it
             else:
                 done.update(range(e["start"], e["end"] + 1, width))
     requests = 0
@@ -182,7 +186,7 @@ def _parse(row, e, width):
     try:
         t, values = int(row[0]), [float(x) for x in row[1:7]]
         o, h, lo, c, v, turnover = values
-    except (ValueError, TypeError, IndexError):
+    except (ValueError, TypeError, IndexError, KeyError):
         return None, "unreadable"
     if t % width or not e["start"] <= t <= e["end"]:
         return None, "time not asked for"
